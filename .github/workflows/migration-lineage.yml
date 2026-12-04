@@ -1,8 +1,13 @@
 name: Migration lineage
 
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -10,6 +15,7 @@ permissions:
 jobs:
   migration-lineage:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     # Migration-control tests must never inherit a developer/production identity.
     env:
       TRADING_AI_ENV: test
