@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 
@@ -55,15 +56,63 @@ def _headers(table: Tag) -> list[Tag]:
     headers = first_row.find_all("th", recursive=False)
     if len(headers) < 3:
         raise ValueError("Peer table headers are missing")
+    if any(int(h.get("rowspan", 1)) != 1 or int(h.get("colspan", 1)) != 1 for h in headers):
+        raise ValueError("Peer header spans are unsupported")
     return headers
+
+
+def has_inline_peer_table(content: bytes) -> bool:
+    """A real table in the captured peer section; placeholders retain XHR fallback."""
+    section = BeautifulSoup(content, "html.parser").select_one("#peers")
+    return isinstance(section, Tag) and section.find("table") is not None
+
+
+def _logical_cells(
+    nodes: list[Tag], headers: list[Tag],
+    metrics: list[tuple[str | None, str | None, str | None]], metadata: list[bool],
+) -> list[tuple[int, Tag, bool]]:
+    column = 0
+    result = []
+    for node in nodes:
+        span = int(node.get("colspan", 1))
+        if span < 1 or int(node.get("rowspan", 1)) != 1 or column + span > len(headers):
+            raise ValueError("Peer row has unsupported spans or width")
+        grouped = span > 1
+        if grouped and (column < 2 or "row-group-label" not in node.get("class", ()) or any(
+                metrics[c][0] is not None or metadata[c] for c in range(column, column + span))):
+            raise ValueError("Peer grouped label spans recognized metrics or is unmarked")
+        result.append((column, node, grouped))
+        column += span
+    if column != len(headers):
+        raise ValueError("Peer row has an unexpected column count")
+    return result
+
+
+def _inline_subject_url(soup: BeautifulSoup, expected_source_company_id: str | None) -> str:
+    infos = soup.select("#company-info")
+    canonicals = soup.select('link[rel="canonical"]')
+    if len(infos) != 1 or len(canonicals) != 1:
+        raise ValueError("Inline peer subject requires unique primary identity and canonical")
+    info = infos[0]
+    url = str(canonicals[0].get("href", ""))
+    parsed = urlsplit(url)
+    if (str(info.get("data-company-id", "")) != str(expected_source_company_id or "") or
+            info.get("data-consolidated") == "true" or parsed.scheme != "https" or
+            parsed.netloc != "www.screener.in" or parsed.query or parsed.fragment or
+            len(parsed.path.strip("/").split("/")) != 2 or
+            not parsed.path.startswith("/company/") or not parsed.path.endswith("/")):
+        raise ValueError("Inline peer subject primary identity or canonical differs")
+    return url
 
 
 def parse_peer_table(
     content: bytes, expected_source_company_id: str | None = None
 ) -> ParsedPeerTable:
-    """Parse a saved XHR response; a loading placeholder is never table data."""
+    """Parse saved inline or XHR peer bytes; placeholders never become data."""
     soup = BeautifulSoup(content, "html.parser")
-    holder = soup.select_one("[data-page-results]")
+    section = soup.select_one("#peers")
+    holder = (section.select_one("[data-page-results]") if isinstance(section, Tag)
+              else soup.select_one("[data-page-results]"))
     table = holder.find("table") if isinstance(holder, Tag) else None
     if not isinstance(table, Tag):
         raise ValueError("Supplemental peer response has no results table")
@@ -71,9 +120,11 @@ def parse_peer_table(
     headers = _headers(table)
     labels = [clean_text(header.get_text(" ", strip=True)) for header in headers]
     metrics: list[tuple[str | None, str | None, str | None]] = []
+    metadata: list[bool] = []
     for header in headers:
         tooltip = clean_text(str(header.get("data-tooltip", "")))
         metrics.append(METRICS_BY_TOOLTIP.get(tooltip, (None, None, None)))
+        metadata.append(tooltip == "Last result date" and "YYYYMM" in labels[len(metadata)])
 
     cells: list[SourceCell] = []
     for column, header in enumerate(headers):
@@ -90,8 +141,7 @@ def parse_peer_table(
     company_rows = table.select("tbody > tr[data-row-company-id]")
     for row_position, row in enumerate(company_rows, start=1):
         nodes = row.find_all(["td", "th"], recursive=False)
-        if len(nodes) != len(headers):
-            raise ValueError(f"Peer row {row_position} has an unexpected column count")
+        logical = _logical_cells(nodes, headers, metrics, metadata)
         source_company_id = str(row.get("data-row-company-id"))
         name = clean_text(nodes[1].get_text(" ", strip=True))
         source_url = _first_link(nodes[1])
@@ -99,16 +149,23 @@ def parse_peer_table(
             expected_source_company_id
             and source_company_id == expected_source_company_id
         )
-        for column, node in enumerate(nodes):
+        if is_subject and isinstance(section, Tag):
+            canonical = _inline_subject_url(soup, expected_source_company_id)
+            if source_url is not None and urljoin(canonical, source_url) != canonical:
+                raise ValueError("Inline peer subject link conflicts with primary canonical")
+            if source_url is None:
+                source_url = canonical
+        for column, node, grouped in logical:
             raw, display = _node_text(node)
             cells.append(
                 SourceCell(
                     row_position, column, name, labels[column], raw, display,
-                    "row_header" if column < 2 else "data", _first_link(node),
+                    "row_header" if column < 2 else "row_group_label" if grouped else
+                    "source_metadata" if metadata[column] else "data", _first_link(node),
                     int(node.get("rowspan", 1)), int(node.get("colspan", 1)),
                 )
             )
-            if column < 2:
+            if column < 2 or grouped or metadata[column]:
                 continue
             values = decimal_values(display)
             metric_code, unit_code, scale = metrics[column]
@@ -135,20 +192,20 @@ def parse_peer_table(
     if isinstance(footer, Tag):
         row_position = len(company_rows) + 1
         nodes = footer.find_all(["td", "th"], recursive=False)
-        if len(nodes) != len(headers):
-            raise ValueError("Peer median row has an unexpected column count")
+        logical = _logical_cells(nodes, headers, metrics, metadata)
         name = clean_text(nodes[1].get_text(" ", strip=True))
-        for column, node in enumerate(nodes):
+        for column, node, grouped in logical:
             raw, display = _node_text(node)
             cells.append(
                 SourceCell(
                     row_position, column, name, labels[column], raw, display,
-                    "summary_label" if column < 2 else "summary_data",
+                    "summary_label" if column < 2 else "row_group_label" if grouped else
+                    "source_metadata" if metadata[column] else "summary_data",
                     _first_link(node), int(node.get("rowspan", 1)),
                     int(node.get("colspan", 1)),
                 )
             )
-            if column < 2:
+            if column < 2 or grouped or metadata[column]:
                 continue
             values = decimal_values(display)
             metric_code, unit_code, scale = metrics[column]
