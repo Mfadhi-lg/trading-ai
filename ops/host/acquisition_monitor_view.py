@@ -63,6 +63,87 @@ def financial_rows(feed, data, quarter):
     return list(latest.values())
 
 
+def lane_status_summary(feed, active=None):
+    """Classify each lane using retained stops, admin holds, resolutions and active workers."""
+    blockers = feed.get('blockers') or {}
+    latest_ok = feed.get('lane_latest_success') or {}
+    pending = feed.get('pending_recovery') or {}
+    active_lanes = {(row.get('receipt_stage') or '').upper() for row in (active or [])}
+    eligible_lanes = {job.get('exchange') for job in eligible_jobs(feed)}
+    lanes = ('FINANCIAL', 'CAP', 'BSE', 'NSE', 'DOCUMENT_DISCOVERY', 'DOCUMENT_DOWNLOAD', 'DOCUMENT_PROCESSING', 'DOCUMENT_PATROL', 'DOCUMENT_RATING')
+    rows = []
+    for lane in lanes:
+        marker = f'{lane}.stopped.json'
+        stop = blockers.get(marker)
+        if isinstance(stop, dict) and stop.get('administrative_hold'):
+            state_label = 'PAUSED'
+        elif marker in blockers and lane in pending:
+            state_label = 'PENDING'
+        elif marker in blockers:
+            state_label = 'STOPPED'
+        elif lane in active_lanes:
+            state_label = 'RUNNING'
+        elif feed.get('paused'):
+            state_label = 'PAUSED'
+        elif (feed.get('schedule') or {}).get('error'):
+            state_label = 'UNKNOWN'
+        elif lane in eligible_lanes:
+            state_label = 'ACTIVE'
+        else:
+            state_label = 'IDLE'
+        rows.append((lane, state_label, latest_ok.get(lane), pending.get(lane)))
+    return rows
+
+
+def eligible_jobs(feed):
+    """Return visible future slots whose lanes can admit scheduled work."""
+    schedule = feed.get('schedule') or {}
+    if feed.get('paused') or schedule.get('error'):
+        return []
+    blocked = {name.removesuffix('.stopped.json') for name in (feed.get('blockers') or {})}
+    return sorted(
+        (j for j in schedule.get('jobs', []) if j.get('next_at_ist') and j.get('exchange') not in blocked),
+        key=lambda j: j['next_at_ist'],
+    )
+
+
+def next_eligible_job(feed):
+    return next(iter(eligible_jobs(feed)), None)
+
+
+def format_blocker_notices(feed):
+    """Separate retained historical stops, pending recovery and administrative holds."""
+    pending = feed.get('pending_recovery') or {}
+    notices, holds = [], []
+    for name, value in (feed.get('blockers') or {}).items():
+        lane = name.removesuffix('.stopped.json')
+        reason = (value.get('error') or value.get('reason') or f"Stopped with exit {value.get('exit_code', 'unknown')}") if isinstance(value, dict) else str(value or 'Stop marker unreadable')
+        if 'Production sentinel mismatch' in reason:
+            reason = 'Document drive identity check failed. Downloads are paused pending repair.'
+        if lane == 'BSE' and 'EMPTY_OR_REJECTED_ROWS' in reason:
+            reason = 'BSE results failed validation. Automatic retry is off. /bse shows the retained diagnosis.'
+        if isinstance(value, dict) and value.get('administrative_hold'):
+            holds.append(f'PAUSED (admin hold) · {lane}: {reason}')
+        elif lane in pending:
+            due = when(pending[lane].get('eligible_after_utc'))
+            notices.append(f'NEEDS ATTENTION · {name}: {reason} (pending canary eligible {due})')
+        else:
+            notices.append(f'NEEDS ATTENTION · {name}: {reason}')
+    return notices, holds
+
+
+def admission_label(feed):
+    if feed.get('paused'):
+        return 'PAUSED (global)'
+    if (feed.get('schedule') or {}).get('error'):
+        return 'UNKNOWN (schedule unavailable)'
+    blocked = {name.removesuffix('.stopped.json') for name in (feed.get('blockers') or {})}
+    active_count = len({j.get('exchange') for j in eligible_jobs(feed)})
+    if blocked:
+        return f'PARTIAL ({active_count} active / {len(blocked)} held)'
+    return 'ACTIVE'
+
+
 class Monitor:
     def __init__(self, feed, inspection, compact):
         self.feed, self.inspection, self.compact = feed, inspection, compact
@@ -88,16 +169,12 @@ class Monitor:
         else:
             badge, color = 'CHECKING · process / heartbeat unavailable', 'yellow'
         latest = default_quarter(datetime.now(ZoneInfo('Asia/Kolkata')).date())
+        release = feed.get('installed_release') or 'unknown'
         parts = [line(f'{q} · {badge}' if short else f'{label(q)} ({q})  ·  {badge}', 'bold ' + color),
-                 line('Queue census: ' + when(inspection.get('quarter_at')) + ' · selected reporting period', 'dim')]
+                 line(f'Release: {release}  ·  Admission: {admission_label(feed)}  ·  Census: {when(inspection.get("quarter_at"))}', 'dim')]
         if q != latest:
             parts.append(line(f'Latest completed quarter: {latest} · c to select', 'dim'))
-        notices = []
-        for name, value in feed.get('blockers', {}).items():
-            reason = (value.get('error') or value.get('reason') or f"Stopped with exit {value.get('exit_code', 'unknown')}") if isinstance(value, dict) else str(value)
-            if 'Production sentinel mismatch' in reason:
-                reason = 'Document drive identity check failed. Downloads are paused pending repair.'
-            notices.append(f'NEEDS ATTENTION · {name.removesuffix(".stopped.json")}: {reason}')
+        notices, holds = format_blocker_notices(feed)
         if inspection.get('quarter_error'):
             notices.append(('Showing saved data; refresh will retry. ' if data else 'Refresh deferred: ') + inspection['quarter_error'])
         if process_error:
@@ -107,6 +184,8 @@ class Monitor:
         if notices:
             # One bounded line preserves controls on a 24-row terminal.
             parts.append(line(' | '.join(notices), 'yellow') if short else Text('\n'.join(notices), style='yellow'))
+        if holds and not short:
+            parts.append(Text('\n'.join(holds), style='dim'))
         queues = table(['Pipeline', 'Queued', 'Claimed*', 'Saved', 'Skipped', 'Retry', 'Failed'])
         definitions = [
             ('Financials', 'screener_company_queue', {'accepted'}),
@@ -179,14 +258,30 @@ class Monitor:
             else:
                 parts.extend(panels)
         schedule = feed.get('schedule', {})
-        upcoming = sorted([j for j in schedule.get('jobs', []) if j.get('next_at_ist')], key=lambda j: j['next_at_ist'])
-        next_job = upcoming[0] if upcoming else schedule.get('next_scheduled_batch') or {}
-        parts.append(line('Next slot: ' + str(next_job.get('job', 'not observed')) + ' · ' + when(next_job.get('next_at_ist')), 'cyan'))
+        next_job = next_eligible_job(feed)
+        if feed.get('paused'):
+            parts.append(line('Next eligible slot: PAUSED (global admissions disabled)', 'yellow'))
+        elif schedule.get('error'):
+            parts.append(line('Next eligible slot: schedule unavailable', 'yellow'))
+        elif next_job:
+            parts.append(line(f"Next eligible slot: {next_job.get('job', 'unknown')} · {when(next_job.get('next_at_ist'))}", 'cyan'))
+        else:
+            parts.append(line('Next eligible slot: none (all scheduled lanes stopped or paused)', 'yellow'))
+        if not short:
+            lane_bits = []
+            for lane, st, ok_info, _ in lane_status_summary(feed, active):
+                ok_str = f" (ok {when(ok_info.get('at'))})" if ok_info else ''
+                lane_bits.append(f'{lane}:{st}{ok_str}')
+            parts.append(line('Lanes: ' + ' · '.join(lane_bits), 'dim'))
         expiry = schedule.get('document_expires_at_utc')
-        storage = (inspection.get('raw') or {}).get('storage') or {}
+        storage = (inspection.get('raw') or {}).get('storage') or feed.get('storage_hint') or {}
         free = storage.get('free_bytes')
-        parts.append(line('My Passport: ' + (f'{free / 1e9:.1f} GB free' if free is not None else 'capacity not checked'), 'dim'))
-        parts.append(line('Document window: ' + ('EXPIRED' if schedule.get('document_window_expired') else when(expiry)), 'yellow' if schedule.get('document_window_expired') else 'dim'))
+        measured = storage.get('measured_at_utc')
+        parts.append(line('My Passport: ' + (f"{free / 1e9:.1f} GB free ({when(measured)})" if free is not None else 'capacity not checked'), 'cyan' if free is not None else 'dim'))
+        if schedule.get('document_authorization_mode') == 'continuous':
+            parts.append(line('Document schedule: continuous (bounded per-slot limits)', 'dim'))
+        else:
+            parts.append(line('Document window: ' + ('EXPIRED' if schedule.get('document_window_expired') else when(expiry)), 'yellow' if schedule.get('document_window_expired') else 'dim'))
         if not short:
             parts.append(line('Quarter coverage counts stored companies; discovery may be incomplete. /coverage for details.', 'dim'))
             parts.append(line('Document list: first 40 artifacts, --offset to page · /company TICKER for statements', 'dim'))

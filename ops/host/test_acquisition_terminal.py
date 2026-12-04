@@ -261,3 +261,21 @@ def test_shell_expands_prefixes_and_explains_ambiguous_input(monkeypatch, capsys
     assert 'Keep typing: /coverage, /company' in captured.out
     assert 'Unknown command: /nonesuch' in captured.out
     assert not captured.err
+
+
+def test_shell_lifecycle_uses_runner_present_in_prepared_release(tmp_path, monkeypatch):
+    runner = tmp_path/'ops/host/run_acquisition_lifecycle.py'
+    runner.parent.mkdir(parents=True)
+    runner.write_text('# prepared lifecycle runner\n')
+    assert not (tmp_path/'scraper').exists()
+    monkeypatch.setattr(terminal, 'ROOT', tmp_path)
+    commands = iter(['/wake', '/shutdown --wait 30', '/exit'])
+    monkeypatch.setattr('builtins.input', lambda *_: next(commands))
+    monkeypatch.setattr(sys.stdin, 'isatty', lambda: False)
+    calls = []
+    monkeypatch.setattr(subprocess, 'run', lambda args, **kwargs: calls.append((args, kwargs)))
+    assert terminal.shell() == 0
+    assert calls == [
+        ([sys.executable, '-B', str(runner), 'wake'], {'check': False}),
+        ([sys.executable, '-B', str(runner), 'shutdown', '--wait', '30'], {'check': False}),
+    ]
