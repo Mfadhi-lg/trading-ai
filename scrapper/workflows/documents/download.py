@@ -58,7 +58,7 @@ from ...documents.store import assert_document_store_ready
 
 from ...db.documents.download_reporting import _scope_policy
 from ...documents.download.retry import _retryable, _blocks_host, _transport_host_failure, _error_text
-from ...documents.download.transport import ManualRedirectSession
+from ...documents.download.transport import ManualRedirectSession, is_bse_announcement_hop
 from ...db.documents.host_health import _record_host_block, _record_host_success, _record_transport_host_failure
 from .download_reconciliation import reconcile_download_success, reconcile_download_outcome
 
@@ -75,7 +75,7 @@ def run_document_download_worker(
     lease_seconds: int = 600,
     max_attempts: int = 3,
     throttle_seconds: float = THROTTLE_SECONDS,
-    session_factory: Callable[[], Any] = ManualRedirectSession,
+    session_factory: Callable[[], Any] = requests.Session,
     now: Callable[[], str] = utc_now,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
@@ -158,7 +158,7 @@ def run_document_download_worker(
     scope_policy = {} if scope_claims is not None else _scope_policy(conn, scope_id)
     blocked_hosts: dict[str, str] = {}
     visited_hosts: set[str] = set()
-    sessions: dict[str, Any] = {}
+    sessions: dict[tuple[str, bool], Any] = {}
     last_request_at: dict[str, float] = {}
     outcomes: Counter[str] = Counter()
     processed = 0
@@ -220,7 +220,14 @@ def run_document_download_worker(
                         now=lambda: datetime.fromisoformat(now()).timestamp(), sleep=sleep)
                     session = shared_session
                 else:
-                    session = sessions.setdefault(host, session_factory())
+                    # Keep Requests from buffering a BSE announcement redirect
+                    # before the download transport can validate its Location.
+                    manual_bse = (session_factory is requests.Session
+                                  and is_bse_announcement_hop(str(job["requested_url"])))
+                    key = (host, manual_bse)
+                    if key not in sessions:
+                        sessions[key] = ManualRedirectSession() if manual_bse else session_factory()
+                    session = sessions[key]
                 if lifecycle is not None:
                     lifecycle.beat("WORKING")
                 started_at = now()

@@ -43,13 +43,14 @@ def http_hop(pipe, parent_pid, method, url, kwargs, cookies, chunk_bytes, deadli
     timer.daemon = True
     timer.start()
     try:
-        with ManualRedirectSession() as session:
+        bse_hop = is_bse_announcement_hop(url)
+        with (ManualRedirectSession() if bse_hop else requests.Session()) as session:
             session.cookies.update(cookies)
             install_verified_chain(session, url)
             with session.request(method, url, **kwargs) as response:
                 pipe.send(('headers', response.status_code, response.url,
                            dict(response.headers), session.cookies))
-                if (is_bse_announcement_hop(url) and response.status_code in REDIRECT_STATUS_CODES
+                if (bse_hop and response.status_code in REDIRECT_STATUS_CODES
                         and response.headers.get('Location')):
                     pipe.send(('end',))
                     return

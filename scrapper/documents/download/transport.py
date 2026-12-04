@@ -124,7 +124,8 @@ def download_url(
     )
     policy = policy or DownloadPolicy()
     owned_session = session is None
-    session = session or ManualRedirectSession()
+    if owned_session:
+        session = ManualRedirectSession() if is_bse_announcement_hop(requested_url) else requests.Session()
     if hasattr(session, "max_redirects"):
         session.max_redirects = policy.max_redirects
     started = monotonic()
