@@ -52,7 +52,7 @@ from ...sources.screener.company import (
     parse_quick_ratios_fragment,
     parse_commentary_fragment,
 )
-from ...sources.screener.peers import parse_peer_table
+from ...sources.screener.peers import has_inline_peer_table, parse_peer_table
 from ...sources.screener.urls import (
     company_path_url,
     company_url,
@@ -148,26 +148,36 @@ def ingest_screener_response(symbol: str, scope: str, response: FetchResponse, p
             store_parsed_company(conn, parse_id, parsed, first_observed)
         elif parse_status != 'ok':
             raise RuntimeError('This blob/parser version has a failed artifact; bump the parser version after fixing the parser')
-        if not parsed.source_warehouse_id:
-            raise RuntimeError('Screener warehouse ID for peer request is missing')
-        expected_peer_url = peer_table_url(parsed.source_warehouse_id)
-        if peer_response is None:
-            raise RuntimeError('Peer capture requires the saved supplemental peer-table response')
-        peer_blob_id = store_blob(conn, peer_response, expected_symbol, scope, fetched_at, snapshot_root, resource_kind='peer_table')
-        peer_fetch_id = record_fetch(conn, run_id, company_id, peer_response, scope, fetched_at, peer_blob_id, resource_kind='peer_table')
-        if peer_response.fetch_status != 'ok':
-            raise RuntimeError(f'Peer response rejected before parsing: status={peer_response.status_code} classification={peer_response.fetch_status}')
-        if peer_response.requested_url.rstrip('/') != expected_peer_url.rstrip('/'):
-            raise RuntimeError('Peer response URL does not match the page warehouse ID')
-        peer_blob = conn.execute('SELECT first_observed_at_utc FROM response_blobs WHERE blob_id=?', (peer_blob_id,)).fetchone()
-        peer_first_observed = str(peer_blob['first_observed_at_utc'])
+        inline_peers = peer_response is None and has_inline_peer_table(response.content)
+        if inline_peers:
+            # Both parsers reference one genuine HTTP observation and its original bytes.
+            peer_blob_id, peer_fetch_id = blob_id, fetch_id
+            peer_content, peer_first_observed = response.content, first_observed
+        else:
+            if not parsed.source_warehouse_id:
+                raise RuntimeError('Screener warehouse ID for peer request is missing')
+            expected_peer_url = peer_table_url(parsed.source_warehouse_id)
+            if peer_response is None:
+                raise RuntimeError('Peer capture requires the saved supplemental peer-table response')
+            peer_blob_id = store_blob(conn, peer_response, expected_symbol, scope, fetched_at, snapshot_root, resource_kind='peer_table')
+            peer_fetch_id = record_fetch(conn, run_id, company_id, peer_response, scope, fetched_at, peer_blob_id, resource_kind='peer_table')
+            if peer_response.fetch_status != 'ok':
+                raise RuntimeError(f'Peer response rejected before parsing: status={peer_response.status_code} classification={peer_response.fetch_status}')
+            if peer_response.requested_url.rstrip('/') != expected_peer_url.rstrip('/'):
+                raise RuntimeError('Peer response URL does not match the page warehouse ID')
+            peer_blob = conn.execute('SELECT first_observed_at_utc FROM response_blobs WHERE blob_id=?', (peer_blob_id,)).fetchone()
+            peer_first_observed = str(peer_blob['first_observed_at_utc'])
+            peer_content = peer_response.content
         peer_parse_id, peer_parse_status = get_or_create_parse_artifact(conn, peer_blob_id, PEER_PARSER_NAME, PEER_PARSER_VERSION, MANIFEST_VERSION)
         if peer_parse_status == 'pending':
-            parsed_peers = parse_peer_table(peer_response.content, parsed.source_company_id)
+            parsed_peers = parse_peer_table(peer_content, parsed.source_company_id)
             store_parsed_peer_table(conn, peer_parse_id, parsed_peers, scope, peer_first_observed)
             validate_peer_parse(conn, peer_parse_id, parsed.source_company_id, expected_symbol)
         elif peer_parse_status != 'ok':
             raise RuntimeError('This peer blob/parser version has a failed artifact; bump the peer parser version after fixing the parser')
+        peer_artifact = conn.execute('SELECT validation_status FROM parse_artifacts WHERE parse_id=?', (peer_parse_id,)).fetchone()
+        if peer_artifact is None or peer_artifact['validation_status'] not in ('passed', 'passed_with_warnings'):
+            raise ValueError('Peer artifact failed validation; prior supplemental evidence is unchanged')
         link_supplemental_parse(conn, parse_id, 'peer_table', peer_parse_id)
         main_artifact = conn.execute('SELECT validation_status FROM parse_artifacts WHERE parse_id=?', (parse_id,)).fetchone()
         if main_artifact['validation_status'] == 'pending':
@@ -207,7 +217,7 @@ def scrape_screener_company(symbol: str, scope: str='standalone', *, db_path: Pa
     parsed = parse_company_page(response.content, utc_now())
     if not parsed.source_warehouse_id:
         raise RuntimeError('Screener warehouse ID for peer request is missing')
-    peers = fetch_screener_peers(peer_table_url(parsed.source_warehouse_id), response.final_url)
+    peers = None if has_inline_peer_table(response.content) else fetch_screener_peers(peer_table_url(parsed.source_warehouse_id), response.final_url)
     quick_ratios = fetch_screener_quick_ratios(quick_ratios_url(parsed.source_warehouse_id), response.final_url)
     commentary = None
     if parsed.source_company_id:
@@ -263,7 +273,7 @@ def scrape_screener_company_path(company_path: str, reporting_scope_hint: str, *
         raise RuntimeError('Company page has no verified Screener source company ID')
     if not parsed.source_warehouse_id:
         raise RuntimeError('Screener warehouse ID for peer request is missing')
-    peers = host_client.fetch_peers(peer_table_url(parsed.source_warehouse_id), response.final_url)
+    peers = None if has_inline_peer_table(response.content) else host_client.fetch_peers(peer_table_url(parsed.source_warehouse_id), response.final_url)
     quick_ratios = host_client.fetch_quick_ratios(quick_ratios_url(parsed.source_warehouse_id), response.final_url)
     commentary = None
     if parsed.source_company_id:
@@ -290,7 +300,12 @@ def reprocess_screener_blobs(symbol: str, scope: str, blob_id: int, peer_blob_id
     main_blob = conn.execute('SELECT * FROM response_blobs WHERE blob_id=?', (blob_id,)).fetchone()
     peer_blob = conn.execute('SELECT * FROM response_blobs WHERE blob_id=?', (peer_blob_id,)).fetchone()
     main_fetch = conn.execute("SELECT * FROM fetch_observations\n           WHERE blob_id=? AND resource_kind='company_page'\n           ORDER BY fetch_id DESC LIMIT 1", (blob_id,)).fetchone()
-    peer_fetch = conn.execute("SELECT * FROM fetch_observations\n           WHERE blob_id=? AND resource_kind='peer_table'\n           ORDER BY fetch_id DESC LIMIT 1", (peer_blob_id,)).fetchone()
+    try:
+        inline_peers = peer_blob_id == blob_id and main_blob is not None and has_inline_peer_table(Path(main_blob['local_path']).read_bytes())
+    except BaseException:
+        conn.close()
+        raise
+    peer_fetch = main_fetch if inline_peers else conn.execute("SELECT * FROM fetch_observations\n           WHERE blob_id=? AND resource_kind='peer_table'\n           ORDER BY fetch_id DESC LIMIT 1", (peer_blob_id,)).fetchone()
     if main_blob is None or peer_blob is None or main_fetch is None or (peer_fetch is None):
         conn.close()
         raise ValueError('Reprocessing requires saved company and peer blobs with fetch provenance')
@@ -317,7 +332,7 @@ def reprocess_screener_blobs(symbol: str, scope: str, blob_id: int, peer_blob_id
         if not parsed.source_warehouse_id:
             raise RuntimeError('Screener warehouse ID for peer request is missing')
         expected_peer_url = peer_table_url(parsed.source_warehouse_id)
-        if str(peer_fetch['requested_url']).rstrip('/') != expected_peer_url.rstrip('/'):
+        if not inline_peers and str(peer_fetch['requested_url']).rstrip('/') != expected_peer_url.rstrip('/'):
             raise RuntimeError('Saved peer response URL does not match the page warehouse ID')
         peer_parse_id, peer_parse_status = get_or_create_parse_artifact(conn, peer_blob_id, PEER_PARSER_NAME, PEER_PARSER_VERSION, MANIFEST_VERSION)
         if peer_parse_status == 'pending':
@@ -326,6 +341,9 @@ def reprocess_screener_blobs(symbol: str, scope: str, blob_id: int, peer_blob_id
             validate_peer_parse(conn, peer_parse_id, parsed.source_company_id, expected_symbol)
         elif peer_parse_status != 'ok':
             raise RuntimeError('Saved peer blob has a failed current-version parse')
+        peer_artifact = conn.execute('SELECT validation_status FROM parse_artifacts WHERE parse_id=?', (peer_parse_id,)).fetchone()
+        if peer_artifact is None or peer_artifact['validation_status'] not in ('passed', 'passed_with_warnings'):
+            raise ValueError('Peer artifact failed validation; prior supplemental evidence is unchanged')
         link_supplemental_parse(conn, parse_id, 'peer_table', peer_parse_id)
         artifact = conn.execute('SELECT validation_status FROM parse_artifacts WHERE parse_id=?', (parse_id,)).fetchone()
         if artifact['validation_status'] == 'pending':
