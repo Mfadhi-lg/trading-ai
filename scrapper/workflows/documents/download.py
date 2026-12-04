@@ -58,6 +58,7 @@ from ...documents.store import assert_document_store_ready
 
 from ...db.documents.download_reporting import _scope_policy
 from ...documents.download.retry import _retryable, _blocks_host, _transport_host_failure, _error_text
+from ...documents.download.transport import ManualRedirectSession
 from ...db.documents.host_health import _record_host_block, _record_host_success, _record_transport_host_failure
 from .download_reconciliation import reconcile_download_success, reconcile_download_outcome
 
@@ -74,7 +75,7 @@ def run_document_download_worker(
     lease_seconds: int = 600,
     max_attempts: int = 3,
     throttle_seconds: float = THROTTLE_SECONDS,
-    session_factory: Callable[[], Any] = requests.Session,
+    session_factory: Callable[[], Any] = ManualRedirectSession,
     now: Callable[[], str] = utc_now,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,

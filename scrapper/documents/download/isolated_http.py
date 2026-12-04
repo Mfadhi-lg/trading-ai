@@ -11,6 +11,8 @@ import time
 import threading
 import requests
 from .tls import install_verified_chain
+from .media import REDIRECT_STATUS_CODES
+from .transport import ManualRedirectSession, is_bse_announcement_hop
 
 
 def request_error_kind(exc):
@@ -41,12 +43,16 @@ def http_hop(pipe, parent_pid, method, url, kwargs, cookies, chunk_bytes, deadli
     timer.daemon = True
     timer.start()
     try:
-        with requests.Session() as session:
+        with ManualRedirectSession() as session:
             session.cookies.update(cookies)
             install_verified_chain(session, url)
             with session.request(method, url, **kwargs) as response:
                 pipe.send(('headers', response.status_code, response.url,
                            dict(response.headers), session.cookies))
+                if (is_bse_announcement_hop(url) and response.status_code in REDIRECT_STATUS_CODES
+                        and response.headers.get('Location')):
+                    pipe.send(('end',))
+                    return
                 for chunk in response.iter_content(chunk_size=chunk_bytes):
                     if chunk:
                         pipe.send(('chunk', chunk))

@@ -93,8 +93,9 @@ def main():
         storage=assert_document_store_ready().to_dict()
         timing('storage_identity_capacity_and_write_probe')
     stage=plan['stage'];output=Path('/data/exports/phase4-routine')/now.strftime('%Y%m%dT%H%M%SZ')
+    campaign = plan.get('recovery_campaign')
     policy=DownloadPolicy(max_bytes=(plan.get('download_max_response_bytes',plan['max_response_bytes']) if stage=='DOCUMENT_DOWNLOAD' else plan['max_response_bytes']),
-        max_redirects=0 if plan.get('recovery_campaign') else plan['max_redirects'],total_timeout_seconds=120 if stage=='DOCUMENT_DOWNLOAD' else 45)
+        max_redirects=0 if campaign else plan['max_redirects'],total_timeout_seconds=120 if stage=='DOCUMENT_DOWNLOAD' else 45)
     if stage=='DOCUMENT_DISCOVERY':
         result=run_automatic_discovery(db_path=db,epoch=plan['epoch'],limit=plan['discovery_limit'],historical_limit=0,
             screener_request_limit=plan.get('screener_request_limit',2),
@@ -102,10 +103,13 @@ def main():
             output=output.with_suffix('.json'),snapshot_root=SNAPSHOTS,connection_factory=guarded)
     elif stage=='DOCUMENT_DOWNLOAD':
         recovery_ids=()
-        if plan.get('recovery_campaign'):
+        if campaign:
             from scrapper.documents.recovery.finite_downloads import validate_campaign
             with closing(guarded(db)) as c:
-                recovery_ids=validate_campaign(c,plan['recovery_campaign'],now=now.isoformat())
+                recovery_ids=validate_campaign(c,campaign,now=now.isoformat())
+            if campaign['version'] == 2:
+                policy=DownloadPolicy(max_bytes=campaign['max_response_bytes'],
+                    max_redirects=campaign['max_redirects'],total_timeout_seconds=120)
         from processing_pipeline import begin
         with begin(plan,output):
             result=run_automatic_downloads(db_path=db,epoch=plan['epoch'],limit=plan['download_limit'],historical_limit=0,

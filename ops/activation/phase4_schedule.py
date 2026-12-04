@@ -298,6 +298,7 @@ def execute_once(kind,out,*,local_historical_processing=False,resume_local_campa
         current=time.monotonic();timings[name]=round(current-checkpoint,6);checkpoint=current
         save(out,'host-timings.json',{'timings':timings,'total_seconds':round(current-started,6)})
     c=settings();now=datetime.now(timezone.utc)
+    bse_redirect_campaign = recovery_campaign is not None and recovery_campaign.get('version') == 2
     if not jobs(now):raise RuntimeError('Document scheduling disabled or outside authorized window')
     timing('configuration_and_admission')
     # The same finite owner lock used by Phase3, no new daemon or lock domain.
@@ -320,7 +321,10 @@ def execute_once(kind,out,*,local_historical_processing=False,resume_local_campa
             if kind!='DOCUMENT_DOWNLOAD' or not recovery_campaign.get('authorization_reference'):
                 raise ValueError('Explicit finite campaign authorization required')
             campaign_jobs=recovery_campaign['jobs']
-            if len(campaign_jobs)!=1:raise ValueError('Each campaign slot reserves exactly one request')
+            if len(campaign_jobs)!=1:raise ValueError('Each campaign slot reserves exactly one download job')
+            if bse_redirect_campaign:
+                from scrapper.documents.recovery.finite_downloads import require_bse_campaign_window
+                require_bse_campaign_window(recovery_campaign, now.isoformat(), minimum_remaining_seconds=495)
             from automatic_acquisition import STATE,save as durable_save
             cid=hashlib.sha256(recovery_campaign['campaign_id'].encode()).hexdigest()
             reservation=STATE/('finite-download-'+cid+'-'+str(campaign_jobs[0]['download_job_id'])+'.json')
@@ -350,7 +354,7 @@ def execute_once(kind,out,*,local_historical_processing=False,resume_local_campa
         image=json.loads(subprocess.check_output(['docker','image','inspect',IMAGE],text=True))[0]
         if image['Id']!=IMAGE:raise RuntimeError('Document image changed')
         timing('docker_image_check')
-        if not reserve_daily_stage(out,kind,now):
+        if not reserve_daily_stage(out,kind,now,**({'download_limit':1} if bse_redirect_campaign else {})):
             save(out,'budget-exhausted.json',{'stage':kind,'reason':'Daily scheduled and manual capacity exhausted'})
             return 78
         if kind=='DOCUMENT_DOWNLOAD' and recovery_campaign is None:
@@ -373,6 +377,9 @@ def execute_once(kind,out,*,local_historical_processing=False,resume_local_campa
         args=['docker','compose','-f',str(out/'compose.json'),'--profile','documents','run','--rm','--no-deps',
             '--name','trading-ai-phase4-routine','document-once']
         try:
+            if bse_redirect_campaign:
+                require_bse_campaign_window(recovery_campaign, datetime.now(timezone.utc).isoformat(),
+                                            minimum_remaining_seconds=495)
             with (out/'runtime.log').open('w') as log:
                 result=subprocess.run(args,stdout=log,stderr=subprocess.STDOUT,timeout=495)
             timing('container_start_execution_and_shutdown')

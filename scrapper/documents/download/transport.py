@@ -1,5 +1,7 @@
 """Bounded HTTP transport; no queue or content persistence ownership."""
 from __future__ import annotations
+import io
+import re
 import time
 from collections.abc import Iterable
 from typing import Any, Callable, Mapping
@@ -11,6 +13,50 @@ from ...core.access_policy import refuse_blocked_terms_target
 from ...config import USER_AGENT
 from .contracts import DownloadPolicy, RedirectHop, DownloadResult, UnsafeRedirectError
 from .media import ALLOWED_MEDIA_BY_ARTIFACT, REDIRECT_STATUS_CODES, detect_media_type, _declared_media_type, _safe_response_headers, _declared_type_matches
+from .media import PDF
+
+_BSE_HOST = "www.bseindia.com"
+_BSE_OPEN_PATH = "/stockinfo/AnnPdfOpen.aspx"
+_BSE_ARCHIVE_PATH = "/xml-data/corpfiling/AttachHis/"
+_BSE_FILENAME = r"[A-Za-z0-9_-]+\.pdf"
+
+
+class ManualRedirectSession(requests.Session):
+    def resolve_redirects(self, response, request, **kwargs):
+        # Requests otherwise consumes a redirect body to construct Response.next,
+        # even with allow_redirects=False and stream=True.
+        if kwargs.get("yield_requests"):
+            return iter(())
+        return super().resolve_redirects(response, request, **kwargs)
+
+
+def bse_announcement_destination(url: str) -> str | None:
+    """Return the one source-proven archive URL for a canonical BSE open link."""
+    source = urlsplit(url)
+    file = re.fullmatch(f"Pname=({_BSE_FILENAME})", source.query)
+    if (source.scheme, source.netloc, source.path) != ("https", _BSE_HOST, _BSE_OPEN_PATH):
+        return None
+    if file is None or source.fragment or url != source.geturl():
+        return None
+    return f"https://{_BSE_HOST}{_BSE_ARCHIVE_PATH}{file[1]}"
+
+
+def is_bse_announcement_hop(url: str) -> bool:
+    return (bse_announcement_destination(url) is not None
+            or re.fullmatch(f"https://{re.escape(_BSE_HOST + _BSE_ARCHIVE_PATH)}{_BSE_FILENAME}", url) is not None)
+
+
+def _readable_pdf(body: bytes) -> bool:
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+
+    if not body.rstrip().endswith(b"%%EOF"):
+        return False
+    try:
+        reader = PdfReader(io.BytesIO(body))
+        return not reader.is_encrypted and len(reader.pages) > 0
+    except (PyPdfError, ValueError, TypeError, KeyError, RecursionError):
+        return False
 
 def _elapsed_ms(started: float, monotonic: Callable[[], float]) -> int:
     return max(0, int(round((monotonic() - started) * 1000)))
@@ -24,11 +70,11 @@ def _validated_redirect_target(
 ) -> str:
     """Resolve and validate one redirect before another request is dispatched."""
 
-    target = urlsplit(urljoin(current_url, location.strip()))
     try:
+        target = urlsplit(urljoin(current_url, location.strip()))
         port = target.port
     except ValueError as exc:
-        raise UnsafeRedirectError("Redirect target has an invalid port") from exc
+        raise UnsafeRedirectError("Redirect target has an invalid URL or port") from exc
     if (
         target.scheme.lower() not in {"http", "https"}
         or not target.hostname
@@ -78,11 +124,12 @@ def download_url(
     )
     policy = policy or DownloadPolicy()
     owned_session = session is None
-    session = session or requests.Session()
+    session = session or ManualRedirectSession()
     if hasattr(session, "max_redirects"):
         session.max_redirects = policy.max_redirects
     started = monotonic()
     response = None
+    redirect_chain: list[RedirectHop] = []
     try:
         request_headers = {
             "User-Agent": USER_AGENT,
@@ -97,7 +144,12 @@ def download_url(
         current_url = requested_url
         current_method = method.upper()
         current_data = dict(data or {})
-        redirect_chain: list[RedirectHop] = []
+        source = urlsplit(requested_url)
+        is_bse_open = (source.hostname == _BSE_HOST
+                       and source.path.lower() == _BSE_OPEN_PATH.lower())
+        bse_destination = bse_announcement_destination(requested_url) if is_bse_open else None
+        if is_bse_open and (bse_destination is None or current_method != "GET"):
+            raise UnsafeRedirectError("BSE announcement requires a canonical HTTPS PDF GET")
         while True:
             refuse_blocked_terms_target(
                 current_url, additional_hosts=blocked_terms_hosts
@@ -119,6 +171,8 @@ def download_url(
                 request_kwargs["data"] = current_data
             install_verified_chain(session, current_url)
             response = request(current_url, **request_kwargs)
+            if is_bse_open and str(response.url) != current_url:
+                raise UnsafeRedirectError("BSE response URL differs from the dispatched URL")
             status_code = int(response.status_code)
             location = response.headers.get("Location")
             if status_code not in REDIRECT_STATUS_CODES or not location:
@@ -143,6 +197,12 @@ def download_url(
                 str(location),
                 blocked_terms_hosts=blocked_terms_hosts,
             )
+            if is_bse_open and (
+                len(redirect_chain) != 1 or status_code != 302
+                or str(location) not in {bse_destination, urlsplit(bse_destination).path}
+                or next_url != bse_destination
+            ):
+                raise UnsafeRedirectError("BSE redirect differs from the exact document archive URL")
             response.close()
             response = None
             if status_code == 303 or (
@@ -211,6 +271,9 @@ def download_url(
         elif detected is None:
             result_status = "rejected_unknown_signature"
             error_code = "unknown_signature"
+        elif is_bse_open and (detected != PDF or not _readable_pdf(body)):
+            result_status = "rejected_unknown_signature"
+            error_code = "invalid_bse_pdf"
         elif not _declared_type_matches(declared, detected):
             result_status = "rejected_declared_media_type"
             error_code = "declared_media_type_mismatch"
