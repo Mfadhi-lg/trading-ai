@@ -2,7 +2,7 @@
   "accepted_versions": [
     {
       "manifest_version": "1.4.2",
-      "parser_version": "1.1.5",
+      "parser_version": "1.1.6",
       "period": "2026-06",
       "scope": "standalone",
       "sha256": "88c51f5403890f10ddb53ea393d79b8182fb69aa30bff9419659a4d2f7526827",
@@ -34,7 +34,7 @@
         "shareholding_observations": 115
       },
       "parse_status": "ok",
-      "parser_version": "1.1.5",
+      "parser_version": "1.1.6",
       "result": "accepted",
       "section_statuses": {
         "balance_sheet": "ok",
@@ -56,7 +56,7 @@
         {
           "component": "peer_table",
           "normalized_peer_rows": 81,
-          "parser_version": "0.11.0",
+          "parser_version": "0.11.1",
           "sha256": "00dd994322f0e8ecb3c2ee136d3b32088c6baca2dd613294e5a5e02c097603f5"
         }
       ],
@@ -82,7 +82,7 @@
         "shareholding_observations": 115
       },
       "parse_status": "ok",
-      "parser_version": "1.1.5",
+      "parser_version": "1.1.6",
       "result": "manual_review",
       "section_statuses": {
         "balance_sheet": "ok",
@@ -104,7 +104,7 @@
         {
           "component": "peer_table",
           "normalized_peer_rows": 81,
-          "parser_version": "0.11.0",
+          "parser_version": "0.11.1",
           "sha256": "00dd994322f0e8ecb3c2ee136d3b32088c6baca2dd613294e5a5e02c097603f5"
         }
       ],

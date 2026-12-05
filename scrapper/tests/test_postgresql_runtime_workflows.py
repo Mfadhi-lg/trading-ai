@@ -70,7 +70,13 @@ class RuntimeWorkflowTests(DisposablePostgreSQLTestCase):
         self.assertTrue(all(conn.closed for conn in self.connections))
 
     def test_simca_retained_responses_pass_main_and_supplement_validation(self):
-        source = Path(__file__).parent / 'fixtures/screener/simca_93589'
+        self.assert_saved_simca_capture('simca_93589')
+
+    def test_simca_capture_without_ordinal_passes_main_and_supplement_validation(self):
+        self.assert_saved_simca_capture('simca_93607')
+
+    def assert_saved_simca_capture(self, capture):
+        source = Path(__file__).parent / 'fixtures/screener' / capture
         evidence = json.loads((source / 'provenance.json').read_text())
         responses = []
         for row in evidence['fetches']:

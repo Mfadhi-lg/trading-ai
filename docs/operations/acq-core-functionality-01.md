@@ -30,6 +30,19 @@ once and keeps recognized values aligned. GOLDIAM fetch 93587 provides a
 retained negative case. The capture has a standalone marker contract and a
 consolidated canonical, which fails the inline identity check.
 
+On 5 December, the authorized SIMCA canary saved three HTTP 200 responses
+as fetches 93607–93609. The primary page omitted the leading ordinal
+column, moving the company identity to column 0 and the marked five-column
+group to column 1. Parser 0.11.0 rejected that group because it assumed two
+leading identity columns. The new parser uses the marked inline header
+layout to locate identity, and still refuses any grouped span through a
+recognized financial column or date metadata. Parser versions 1.1.6 and
+0.11.1 preserve separate historical parse identities. The
+[second fixture](../../scrapper/tests/fixtures/screener/simca_93607/provenance.json)
+retains the source layout and both supplemental bodies. The queue's observed
+attempt 4 remained retryable with next eligibility 5 December 2026 at
+12:08:19 UTC (17:38:19 IST).
+
 ## BSE document canary proposal
 
 Legacy `scrapper/documents/downloader.py` at `90a6a10ab^` used Requests

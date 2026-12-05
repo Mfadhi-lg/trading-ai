@@ -66,6 +66,29 @@ def main_validation_fixture(conn,parse_id,*args,**kwargs):
 
 
 class ParserTests(unittest.TestCase):
+    def test_retained_simca_without_ordinal_preserves_identity_and_alignment(self):
+        body = (Path(__file__).parent / 'fixtures/screener/simca_93607/93607.html').read_bytes()
+        parsed = parse_peer_table(body, '1285975')
+        cells = {(c.row, c.column): c for c in parsed.cells}
+        self.assertEqual((len(cells), len(parsed.observations)), (140, 107))
+        self.assertEqual(cells[3, 0].role, 'row_header')
+        self.assertIn('Simca Advertis.', cells[3, 0].display_text)
+        group = cells[7, 1]
+        self.assertEqual((group.role, group.colspan, group.display_text),
+                         ('row_group_label', 5, 'Other similar company'))
+        self.assertEqual(cells[7, 15].role, 'source_metadata')
+        subject = [o for o in parsed.observations if o.is_subject_company]
+        self.assertTrue(subject)
+        self.assertEqual({o.peer_source_url for o in subject}, {'https://www.screener.in/company/SIMCA/'})
+        trailing = [o for o in parsed.observations if o.row == 7]
+        self.assertEqual([(o.column, o.metric_code, o.value_decimal) for o in trailing[:2]],
+                         [(6, 'current_price', '28'), (7, 'price_to_earnings', '5.4')])
+        self.assertEqual({o.column for o in trailing}, set(range(6, 15)))
+        with self.assertRaisesRegex(ValueError, 'recognized metrics or is unmarked'):
+            parse_peer_table(body.replace(b' row-group-label', b' unmarked-group'), '1285975')
+        with self.assertRaisesRegex(ValueError, 'identity columns overlap'):
+            parse_peer_table(body.replace(b'<th class="text" scope="colgroup">', b'<th scope="colgroup">'), '1285975')
+
     def test_retained_nbfc_custom_groups_keep_core_columns_aligned(self):
         folder = Path(__file__).parent / 'fixtures/screener/inline_comparables'
         fivestar, goldiam = json.loads((folder / 'provenance.json').read_text())
@@ -271,15 +294,15 @@ class PersistenceTests(unittest.TestCase):
 
     def test_new_main_version_preserves_old_accepted_peer_provenance(self):
         from scrapper.config import PARSER_VERSION
-        self.assertEqual(PARSER_VERSION,'1.1.5')
+        self.assertEqual(PARSER_VERSION,'1.1.6')
         body = peer_html()
-        old = self.seed_legacy_peer_capture(body,main_version='1.1.4')
+        old = self.seed_legacy_peer_capture(body,main_version='1.1.5')
         new = self.ingest(body)
         self.assertNotEqual(old.parse_id,new.parse_id)
         with closing(sqlite_connection(self.db)) as c:
             self.assertEqual(c.execute('SELECT supplemental_parse_id FROM supplemental_parse_links WHERE parent_parse_id=?',(old.parse_id,)).fetchone()[0],old.peer_parse_id)
             self.assertEqual(c.execute('SELECT supplemental_parse_id FROM supplemental_parse_links WHERE parent_parse_id=?',(new.parse_id,)).fetchone()[0],new.peer_parse_id)
-            self.assertEqual(c.execute('SELECT parser_version FROM parse_artifacts WHERE parse_id=?',(old.parse_id,)).fetchone()[0],'1.1.4')
+            self.assertEqual(c.execute('SELECT parser_version FROM parse_artifacts WHERE parse_id=?',(old.parse_id,)).fetchone()[0],'1.1.5')
 
     def test_inline_ingest_and_reprocess_reuse_genuine_fetch_and_blob(self):
         body=peer_html(metadata=True);result=self.ingest(body)

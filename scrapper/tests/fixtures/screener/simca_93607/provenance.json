@@ -1,0 +1,49 @@
+{
+  "fetches": [
+    {
+      "fetch_id": 93607,
+      "run_id": 34921,
+      "resource_kind": "company_page",
+      "requested_url": "https://www.screener.in/company/SIMCA/",
+      "final_url": "https://www.screener.in/company/SIMCA/",
+      "fetched_at_utc": "2026-12-05T04:08:19+00:00",
+      "http_status": 200,
+      "fetch_status": "ok",
+      "content_sha256": "69ae1ed5de0ccce9e9bf7056f07ca7ebfa4b3e8eb52c483e70bed2ffa5a0b0b3",
+      "content_type": "text/html; charset=utf-8",
+      "encoding": "utf-8",
+      "byte_size": 167045,
+      "fixture_sha256": "7ded2b9963d428d784d12b9a3201af1bf69b04113efa28d8627443fa2bef659a"
+    },
+    {
+      "fetch_id": 93608,
+      "run_id": 34921,
+      "resource_kind": "quick_ratios",
+      "requested_url": "https://www.screener.in/api/company/155011355/quick_ratios/",
+      "final_url": "https://www.screener.in/api/company/155011355/quick_ratios/",
+      "fetched_at_utc": "2026-12-05T04:08:19+00:00",
+      "http_status": 200,
+      "fetch_status": "ok",
+      "content_sha256": "11a1eeaea001635904a00ffc213500cd54b0510e6a9eba40dbc3c79180b55170",
+      "content_type": "text/html; charset=utf-8",
+      "encoding": "utf-8",
+      "byte_size": 4677,
+      "fixture_sha256": "11a1eeaea001635904a00ffc213500cd54b0510e6a9eba40dbc3c79180b55170"
+    },
+    {
+      "fetch_id": 93609,
+      "run_id": 34921,
+      "resource_kind": "commentary",
+      "requested_url": "https://www.screener.in/wiki/company/1285975/commentary/v2/",
+      "final_url": "https://www.screener.in/wiki/company/1285975/commentary/v2/",
+      "fetched_at_utc": "2026-12-05T04:08:19+00:00",
+      "http_status": 200,
+      "fetch_status": "ok",
+      "content_sha256": "b5c4483844aef0385f52874de41734c87c5218f1b5f880662984cd9ca0c5fa8f",
+      "content_type": "text/html; charset=utf-8",
+      "encoding": "utf-8",
+      "byte_size": 8526,
+      "fixture_sha256": "b5c4483844aef0385f52874de41734c87c5218f1b5f880662984cd9ca0c5fa8f"
+    }
+  ]
+}

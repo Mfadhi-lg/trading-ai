@@ -95,7 +95,7 @@ def has_inline_peer_table(content: bytes) -> bool:
 def _logical_cells(
     nodes: list[Tag], headers: list[Tag],
     metrics: list[tuple[str | None, str | None, str | None]], metadata: list[bool],
-    row: int, final_row: int, covered_through: dict[int, int],
+    identity_columns: int, row: int, final_row: int, covered_through: dict[int, int],
 ) -> list[tuple[int, Tag, bool]]:
     column = 0
     result = []
@@ -110,7 +110,7 @@ def _logical_cells(
                 or any(covered_through.get(c, 0) >= row for c in columns)):
             raise ValueError("Peer row has unsupported spans or width")
         grouped = span > 1 or height > 1
-        if grouped and (column < 2 or "row-group-label" not in node.get("class", ()) or any(
+        if grouped and (column < identity_columns or "row-group-label" not in node.get("class", ()) or any(
                 metrics[c][0] is not None or metadata[c] for c in columns)):
             raise ValueError("Peer grouped label spans recognized metrics or is unmarked")
         if height > 1:
@@ -167,6 +167,18 @@ def parse_peer_table(
                        if not custom else (None, None, None))
         metadata.append(not custom and tooltip == "Last result date" and "YYYYMM" in label.split())
 
+    # Some inline layouts omit the ordinal/control column. A visible text
+    # heading followed immediately by a declared metric marks the name at 0.
+    name_column = 1
+    if (isinstance(section, Tag) and labels[0] and "text" in headers[0].get("class", ())
+            and (headers[1].get("data-column-group") == "key-insights" or metrics[1][0] is not None)):
+        name_column = 0
+    identity_columns = name_column + 1
+    if any(metrics[column][0] is not None or metadata[column]
+           or headers[column].get("data-column-group") == "key-insights"
+           for column in range(identity_columns)):
+        raise ValueError("Peer identity columns overlap source metric or date columns")
+
     cells: list[SourceCell] = []
     for column, header in enumerate(headers):
         raw, display = _node_text(header)
@@ -184,11 +196,12 @@ def parse_peer_table(
     for row_position, row in enumerate(company_rows, start=1):
         nodes = row.find_all(["td", "th"], recursive=False)
         logical = _logical_cells(
-            nodes, headers, metrics, metadata, row_position, len(company_rows), covered_through
+            nodes, headers, metrics, metadata, identity_columns,
+            row_position, len(company_rows), covered_through,
         )
         source_company_id = str(row.get("data-row-company-id"))
-        name = clean_text(nodes[1].get_text(" ", strip=True))
-        source_url = _first_link(nodes[1])
+        name = clean_text(nodes[name_column].get_text(" ", strip=True))
+        source_url = _first_link(nodes[name_column])
         is_subject = bool(
             expected_source_company_id
             and source_company_id == expected_source_company_id
@@ -204,12 +217,12 @@ def parse_peer_table(
             cells.append(
                 SourceCell(
                     row_position, column, name, labels[column], raw, display,
-                    "row_header" if column < 2 else "row_group_label" if grouped else
+                    "row_header" if column < identity_columns else "row_group_label" if grouped else
                     "source_metadata" if metadata[column] else "data", _first_link(node),
                     int(node.get("rowspan", 1)), int(node.get("colspan", 1)),
                 )
             )
-            if column < 2 or grouped or metadata[column]:
+            if column < identity_columns or grouped or metadata[column]:
                 continue
             metric_code, unit_code, scale = metrics[column]
             observations.append(
@@ -235,20 +248,22 @@ def parse_peer_table(
     if isinstance(footer, Tag):
         row_position = len(company_rows) + 1
         nodes = footer.find_all(["td", "th"], recursive=False)
-        logical = _logical_cells(nodes, headers, metrics, metadata, row_position, row_position, {})
-        name = clean_text(nodes[1].get_text(" ", strip=True))
+        logical = _logical_cells(
+            nodes, headers, metrics, metadata, identity_columns, row_position, row_position, {}
+        )
+        name = clean_text(nodes[name_column].get_text(" ", strip=True))
         for column, node, grouped in logical:
             raw, display = _node_text(node)
             cells.append(
                 SourceCell(
                     row_position, column, name, labels[column], raw, display,
-                    "summary_label" if column < 2 else "row_group_label" if grouped else
+                    "summary_label" if column < identity_columns else "row_group_label" if grouped else
                     "source_metadata" if metadata[column] else "summary_data",
                     _first_link(node), int(node.get("rowspan", 1)),
                     int(node.get("colspan", 1)),
                 )
             )
-            if column < 2 or grouped or metadata[column]:
+            if column < identity_columns or grouped or metadata[column]:
                 continue
             metric_code, unit_code, scale = metrics[column]
             observations.append(
