@@ -24,6 +24,62 @@ def worker_now():
     return datetime.now(timezone.utc).isoformat()
 
 
+_FATAL_ERROR_TYPES = frozenset({
+    'AuthenticationBlocked',
+    'OwnershipLost',
+    'PermitLost',
+    'TaskOwnershipLost',
+    'PermissionPolicyError',
+    'OperationalError',
+    'DatabaseError',
+    'InterfaceError',
+})
+
+_FATAL_RUNTIME_MARKERS = (
+    'screener source identity mismatch for verified queue alias',
+    'conflicting source identity for canonical queue alias',
+    'verified source identity has an invalid screener path',
+    'document refresh resolved a different company identity',
+    'this blob/parser version has a failed artifact',
+    'this peer blob/parser version has a failed artifact',
+    'screener login/session or access rejection',
+    'required quick-ratio content is absent or unparseable',
+    'classification=rejected',
+    'status=302',
+    'lease was lost',
+    'lease expired',
+    'production acquisition lease',
+    'screener_manifest_coverage',
+    'manifest',
+)
+
+
+def classify_scheduled_outcome(row):
+    """Classify a company worker outcome using structured worker semantics.
+
+    Company-level parser/validation errors, market-cap exclusions, and retryable
+    fetch failures stay isolated to their queue items; host access rejections,
+    runtime/DB identity conflicts, ownership losses, and infrastructure errors
+    halt the scheduled stage.
+    """
+    status = row.get('status', '')
+    if not status.startswith('failed_'):
+        return status or 'accepted', False
+    error = row.get('error')
+    error = error if isinstance(error, dict) else {'message': str(error or '')}
+    error_type = str(error.get('type') or '')
+    message = str(error.get('message') or '').lower()
+    if row.get('stop_host') is True:
+        return 'host_access_stop', True
+    if error_type in _FATAL_ERROR_TYPES or any(marker in message for marker in _FATAL_RUNTIME_MARKERS):
+        return 'infrastructure_or_identity_violation', True
+    if status == 'failed_terminal' and error_type == 'MarketCapBelowFloor':
+        return 'market_cap_exclusion', False
+    if status == 'failed_retryable':
+        return 'retryable_source_failure', False
+    return 'company_validation_failure', False
+
+
 def current_prefix(rows,period):
     """Only the current canonical prefix; never fill a batch with old work."""
     selected=[]
@@ -261,14 +317,7 @@ def main():
             return 1 if any(any(marker in row.get('error','') for marker in fatal) for row in result['outcomes']) else 0
         if plan.get('scheduled'):
             failures=[row for row in result['outcomes'] if row['status'].startswith('failed_')]
-            def fatal_failure(row):
-                message=row.get('error',{}).get('message','').lower()
-                return row.get('stop_host',False) or any(marker in message for marker in
-                    ('identity','lease','manifest','classification=rejected','status=302',
-                     'required quick-ratio','blocking_rules='))
-            # Ordinary company failures remain fenced in the canonical queue's
-            # terminal/backoff policy; access/validation/ownership failures halt.
-            return 1 if any(fatal_failure(row) for row in failures) else 0
+            return 1 if any(classify_scheduled_outcome(row)[1] for row in failures) else 0
         failed = result['summary']['outcome_counts']
         return 1 if any(name.startswith('failed_') and count for name,count in failed.items()) else 0
 

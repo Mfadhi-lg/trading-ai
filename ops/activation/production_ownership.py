@@ -46,7 +46,7 @@ def read_only_docker_command(args):
         '--env','PYTHONDONTWRITEBYTECODE=1','--entrypoint','python',IMAGE,'/host/acquisition_live_reader.py']
     return parts[1:1+len(expected)]==expected and len(parts)>len(expected)+1 and parts[1+len(expected)] in {
         'census','quarter_monitor','quarter_options','quarter_coverage_export','summary','search',
-        'company','company_report','company_catalog','financials','download_diagnostics'}
+        'company','company_report','company_catalog','financials','download_diagnostics','download_reliability'}
 
 
 def classify_process(process, handles=(), environment=None):
@@ -91,7 +91,7 @@ def monitor_reader(row):
     args=row.get('Args',[])
     if row.get('Path')!='python' or len(args)!=3 or args[0]!='/host/acquisition_live_reader.py':return False
     if args[1] not in {'census','quarter_monitor','quarter_options','quarter_coverage_export','summary',
-                       'search','company','company_report','company_catalog','financials','download_diagnostics'}:return False
+                       'search','company','company_report','company_catalog','financials','download_diagnostics','download_reliability'}:return False
     from acquisition_release import workspace_root
     root=workspace_root(Path(__file__).resolve().parents[2])
     mounts=row.get('Mounts',[])

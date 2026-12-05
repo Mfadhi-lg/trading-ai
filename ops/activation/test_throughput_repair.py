@@ -9,16 +9,18 @@ import phase4_schedule as schedule
 
 def test_downloads_have_three_staggered_opportunities_per_hour(monkeypatch):
     config=json.loads(schedule.CONFIG.read_text())
+    expected=[int(m) for m in config['download_minutes'].split(',')]
+    assert expected==[8,20,28,40,48]
     monkeypatch.setattr(schedule,'settings',lambda:config)
     at=datetime.fromisoformat('2026-11-02T17:00:00+05:30')
     trigger=next(trigger for _,stage,trigger in schedule.jobs(at) if stage=='DOCUMENT_DOWNLOAD')
     minutes=[]
     previous=None
-    for _ in range(3):
+    for _ in expected:
         previous=trigger.get_next_fire_time(previous,at)
         minutes.append(previous.minute)
         at=previous
-    assert minutes==[8,28,48]
+    assert minutes==expected
 
 
 def test_financial_idle_is_reported_without_claiming_success(tmp_path,monkeypatch):
@@ -47,4 +49,10 @@ def test_download_frequency_does_not_increase_daily_budget(tmp_path,monkeypatch)
     extra.mkdir()
     assert not schedule.reserve_daily_stage(extra,'DOCUMENT_DOWNLOAD',now)
     reservations=[json.loads(p.read_text()) for p in tmp_path.glob('*/daily-budget-reservation.json')]
-    assert sum(r['source_request_units'] for r in reservations)==720
+    assert sum(r['source_request_units'] for r in reservations)==config['download_daily_slots']*config['download_limit']*2
+    assert sum(r['source_request_units'] for r in reservations)<=config['source_requests_max_per_day']
+
+
+def test_routine_schedule_disables_historical_download_fallback():
+    config=json.loads(schedule.CONFIG.read_text())
+    assert config['historical_download_fallback'] is False

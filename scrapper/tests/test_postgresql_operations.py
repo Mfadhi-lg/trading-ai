@@ -155,6 +155,8 @@ class NativeReleaseWiringTests(unittest.TestCase):
         self.assertEqual(json.loads(identity.read_text())['postgresql']['role'],'trading_ai_documents')
         command=['docker',*self.release.reader_prefix(),'/host/acquisition_live_reader.py','summary','{}']
         self.assertTrue(self.release.is_reader_command(command))
+        self.assertTrue(self.release.is_reader_command(['docker',*self.release.reader_prefix(),'/host/acquisition_live_reader.py','download_reliability','{}']))
+        self.assertFalse(self.release.is_reader_command(['docker',*self.release.reader_prefix(),'python','-c','print(1)']))
         for change in ('--privileged','--user=root'):
             self.assertFalse(self.release.is_reader_command(command[:2]+[change]+command[2:]))
         self.assertFalse(self.release.is_reader_command([part.replace('roles/reader','roles/financial') for part in command]))

@@ -77,3 +77,11 @@ def test_exact_live_monitor_transport_is_safe_for_the_writer(monkeypatch):
     assert guard.classify_process({'args':shlex.join(command)})[0]=='unrelated'
     changed=command.copy();changed.insert(2,'--privileged')
     assert guard.classify_process({'args':shlex.join(changed)})[0]=='ambiguous'
+
+
+def test_paired_and_routine_schedules_disable_historical_fallback():
+    import phase4_schedule as schedule
+    config=schedule.settings()
+    assert config['historical_download_fallback'] is False
+    paired_plan={'paired_downloads':{'historical_fallback':config.get('historical_download_fallback',False)}}
+    assert paired_plan['paired_downloads']['historical_fallback'] is False
