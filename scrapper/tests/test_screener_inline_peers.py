@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 import hashlib
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -65,6 +66,89 @@ def main_validation_fixture(conn,parse_id,*args,**kwargs):
 
 
 class ParserTests(unittest.TestCase):
+    def test_retained_simca_without_ordinal_preserves_identity_and_alignment(self):
+        body = (Path(__file__).parent / 'fixtures/screener/simca_93607/93607.html').read_bytes()
+        parsed = parse_peer_table(body, '1285975')
+        cells = {(c.row, c.column): c for c in parsed.cells}
+        self.assertEqual((len(cells), len(parsed.observations)), (140, 107))
+        self.assertEqual(cells[3, 0].role, 'row_header')
+        self.assertIn('Simca Advertis.', cells[3, 0].display_text)
+        group = cells[7, 1]
+        self.assertEqual((group.role, group.colspan, group.display_text),
+                         ('row_group_label', 5, 'Other similar company'))
+        self.assertEqual(cells[7, 15].role, 'source_metadata')
+        subject = [o for o in parsed.observations if o.is_subject_company]
+        self.assertTrue(subject)
+        self.assertEqual({o.peer_source_url for o in subject}, {'https://www.screener.in/company/SIMCA/'})
+        trailing = [o for o in parsed.observations if o.row == 7]
+        self.assertEqual([(o.column, o.metric_code, o.value_decimal) for o in trailing[:2]],
+                         [(6, 'current_price', '28'), (7, 'price_to_earnings', '5.4')])
+        self.assertEqual({o.column for o in trailing}, set(range(6, 15)))
+        with self.assertRaisesRegex(ValueError, 'recognized metrics or is unmarked'):
+            parse_peer_table(body.replace(b' row-group-label', b' unmarked-group'), '1285975')
+        with self.assertRaisesRegex(ValueError, 'identity columns overlap'):
+            parse_peer_table(body.replace(b'<th class="text" scope="colgroup">', b'<th scope="colgroup">'), '1285975')
+
+    def test_retained_nbfc_custom_groups_keep_core_columns_aligned(self):
+        folder = Path(__file__).parent / 'fixtures/screener/inline_comparables'
+        fivestar, goldiam = json.loads((folder / 'provenance.json').read_text())
+        body = (folder / f"{fivestar['fetch_id']}.html").read_bytes()
+        self.assertEqual(hashlib.sha256(body).hexdigest(), fivestar['fixture_sha256'])
+        parsed = parse_peer_table(body, fivestar['source_company_id'])
+        grouped = next(cell for cell in parsed.cells if cell.role == 'row_group_label')
+        self.assertEqual((grouped.row, grouped.column, grouped.rowspan, grouped.colspan,
+                          grouped.display_text), (5, 2, 3, 5, 'Other similar companies'))
+        self.assertEqual({item.column for item in parsed.observations if item.row in (5, 6, 7)},
+                         set(range(7, 16)))
+        known = [item for item in parsed.observations if item.metric_code]
+        self.assertTrue(all(item.value_decimal is not None or item.missing_kind for item in known))
+        aum = [item for item in parsed.observations if 'Assets under management' in item.metric_label_raw]
+        self.assertTrue(aum)
+        self.assertTrue(all(item.metric_code is None and item.value_decimal is None for item in aum))
+        with self.assertRaisesRegex(ValueError, 'unsupported spans or width'):
+            parse_peer_table(body.replace(b'rowspan="3"', b'rowspan="4"'), fivestar['source_company_id'])
+        body = (folder / f"{goldiam['fetch_id']}.html").read_bytes()
+        self.assertEqual(hashlib.sha256(body).hexdigest(), goldiam['fixture_sha256'])
+        with self.assertRaisesRegex(ValueError, 'primary identity or canonical differs'):
+            parse_peer_table(body, goldiam['source_company_id'])
+
+    def test_retained_simca_preserves_custom_cells_without_typing_them(self):
+        source = Path(__file__).parent / 'fixtures/screener/simca_93589'
+        fixture = json.loads((source / 'provenance.json').read_text())
+        parsed = parse_peer_table((source / '93589.html').read_bytes(), '1285975')
+        cells = {(c.row, c.column): c for c in parsed.cells}
+        observations = {(o.row, o.column): o for o in parsed.observations}
+        self.assertEqual(len(cells), 149)
+        self.assertEqual(len(fixture['untyped_observations']), 20)
+        for evidence in fixture['untyped_observations']:
+            coord = evidence['row'], evidence['column']
+            cell, observation = cells[coord], observations[coord]
+            with self.subTest(coord=coord):
+                self.assertEqual(cell.raw_text, evidence['raw_text'])
+                self.assertEqual(cells[0, coord[1]].raw_text, evidence['label_raw'])
+                self.assertEqual(observation.metric_label_raw, evidence['label'])
+                self.assertEqual(observation.display_value, evidence['display'])
+                self.assertEqual(observation.missing_kind, evidence['missing_kind'])
+                self.assertEqual((observation.metric_code, observation.value_decimal,
+                                  observation.unit_code, observation.scale_multiplier), (None,) * 4)
+        self.assertEqual((observations[1, 9].display_value, observations[1, 9].value_decimal),
+                         ('1,118', '1118'))
+        self.assertEqual(observations[1, 10].value_decimal, '0.24')
+        self.assertEqual(observations[1, 3].missing_kind, 'dash')
+        self.assertEqual((cells[1, 16].role, cells[1, 16].raw_text), ('source_metadata', 'Sep-26'))
+        self.assertNotIn((1, 16), observations)
+
+    def test_recognized_numbers_require_valid_grouping_and_entire_cell(self):
+        body = peer_html()
+        for display, expected in (
+            ('1,234.50', '1234.50'), ('−1,23,456.00', '-123456.00'),
+            ('1,2,345', None), ('value 12', None), ('0.5%', None),
+            ('1.0.3', None), ('1e3', None), ('9 999', None),
+        ):
+            with self.subTest(display=display):
+                changed = body.replace(b'<td>10.25</td>', f'<td>{display}</td>'.encode(), 1)
+                self.assertEqual(parse_peer_table(changed, '1').observations[0].value_decimal, expected)
+
     def test_marked_custom_span_preserves_raw_cell_and_core_column_alignment(self):
         parsed=parse_peer_table(peer_html(custom=True,grouped=True,metadata=True),'1')
         label=next(c for c in parsed.cells if c.role=='row_group_label')
@@ -210,15 +294,15 @@ class PersistenceTests(unittest.TestCase):
 
     def test_new_main_version_preserves_old_accepted_peer_provenance(self):
         from scrapper.config import PARSER_VERSION
-        self.assertEqual(PARSER_VERSION,'1.1.4')
+        self.assertEqual(PARSER_VERSION,'1.1.6')
         body = peer_html()
-        old = self.seed_legacy_peer_capture(body,main_version='1.1.3')
+        old = self.seed_legacy_peer_capture(body,main_version='1.1.5')
         new = self.ingest(body)
         self.assertNotEqual(old.parse_id,new.parse_id)
         with closing(sqlite_connection(self.db)) as c:
             self.assertEqual(c.execute('SELECT supplemental_parse_id FROM supplemental_parse_links WHERE parent_parse_id=?',(old.parse_id,)).fetchone()[0],old.peer_parse_id)
             self.assertEqual(c.execute('SELECT supplemental_parse_id FROM supplemental_parse_links WHERE parent_parse_id=?',(new.parse_id,)).fetchone()[0],new.peer_parse_id)
-            self.assertEqual(c.execute('SELECT parser_version FROM parse_artifacts WHERE parse_id=?',(old.parse_id,)).fetchone()[0],'1.1.3')
+            self.assertEqual(c.execute('SELECT parser_version FROM parse_artifacts WHERE parse_id=?',(old.parse_id,)).fetchone()[0],'1.1.5')
 
     def test_inline_ingest_and_reprocess_reuse_genuine_fetch_and_blob(self):
         body=peer_html(metadata=True);result=self.ingest(body)

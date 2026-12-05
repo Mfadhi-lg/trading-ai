@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from scrapper.db import document_artifact_repo as artifacts
+from scrapper.core.http import FetchResponse
 from scrapper.db import document_download_queue_repo as downloads
 from scrapper.db import document_work_claims as claims
 from scrapper.db.documents import processing
@@ -67,6 +68,57 @@ class RuntimeWorkflowTests(DisposablePostgreSQLTestCase):
             self.assertEqual(conn.execute('SELECT status FROM scrape_runs WHERE run_id=?',
                                           (result.run_id,)).fetchone()[0], 'ok')
         self.assertTrue(all(conn.closed for conn in self.connections))
+
+    def test_simca_retained_responses_pass_main_and_supplement_validation(self):
+        self.assert_saved_simca_capture('simca_93589')
+
+    def test_simca_capture_without_ordinal_passes_main_and_supplement_validation(self):
+        self.assert_saved_simca_capture('simca_93607')
+
+    def assert_saved_simca_capture(self, capture):
+        source = Path(__file__).parent / 'fixtures/screener' / capture
+        evidence = json.loads((source / 'provenance.json').read_text())
+        responses = []
+        for row in evidence['fetches']:
+            body = (source / f"{row['fetch_id']}.html").read_bytes()
+            self.assertEqual(hashlib.sha256(body).hexdigest(), row['fixture_sha256'])
+            responses.append(FetchResponse(
+                row['requested_url'], row['final_url'], row['http_status'], body,
+                row['content_type'], row['encoding'], None, None, 'offline_fixture',
+                row['fetch_status'],
+            ))
+        result = ingest.ingest_screener_response(
+            'SIMCA', 'standalone', responses[0], quick_ratios_response=responses[1],
+            commentary_response=responses[2], expected_result_period='2026-09',
+            db_path=self.root / 'logical.db', snapshot_root=self.root / 'snapshots',
+            export_root=self.root / 'exports', connect=self.factory,
+            fetched_at_utc=evidence['fetches'][0]['fetched_at_utc'],
+        )
+        self.assertEqual(result.peer_fetch_id, result.fetch_id)
+        with self.session() as conn:
+            self.assertEqual(conn.execute(
+                'SELECT parse_id FROM accepted_page_versions WHERE company_id=?',
+                (result.company_id,),
+            ).fetchone()[0], result.parse_id)
+            self.assertGreater(conn.execute(
+                "SELECT count(*) FROM financial_observations WHERE parse_id=? "
+                "AND section_code='quarters' AND period_end='2026-09-30'",
+                (result.parse_id,),
+            ).fetchone()[0], 0)
+            for parse_id in (result.parse_id, result.peer_parse_id):
+                self.assertEqual(conn.execute(
+                    'SELECT validation_status FROM parse_artifacts WHERE parse_id=?',
+                    (parse_id,),
+                ).fetchone()[0], 'passed_with_warnings')
+                self.assertEqual(conn.execute(
+                    "SELECT status FROM validation_results WHERE parse_id=? "
+                    "AND rule_code='peer_table_numeric_cells'", (parse_id,),
+                ).fetchone()[0], 'passed')
+                warning = conn.execute(
+                    "SELECT actual_value FROM validation_results WHERE parse_id=? "
+                    "AND rule_code='known_peer_metrics' AND status='failed'", (parse_id,),
+                ).fetchone()[0]
+                self.assertIn('DOOH Rev %', warning)
 
     def content(self):
         body = (document_fixtures.FIXTURES/'d03_text.pdf').read_bytes()

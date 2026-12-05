@@ -5,6 +5,7 @@ from rich.text import Text
 from rich.table import Table
 from reporting_quarters import label
 from candle_monitor import summary_lines
+from acquisition_monitor_view import admission_label, format_blocker_notices, next_eligible_job
 
 
 def render_details(feed, inspection, view='all', compact=False):
@@ -68,9 +69,14 @@ def render_details(feed, inspection, view='all', compact=False):
         parts.append(Text('SQL refresh '+str(data['query_seconds'])+'s · '+data['period_semantics'],style='dim'))
     active = inspection.get('processes')
     parts.append(Text('GLOBAL WORKERS · '+(', '.join(r.get('container','?') for r in active) if active else 'none observed; check timestamp')+' · process observation '+str(inspection.get('processes_at')),style='cyan'))
-    parts.append(Text('GLOBAL SCHEDULE · heartbeat '+str(feed['tick'].get('checked_at_utc'))+' · '+('PAUSED' if feed['paused'] else 'admissions enabled')+' · a scheduled/idle batch does not prove acquisition'))
-    for name,value in feed.get('blockers',{}).items():
-        parts.append(Text('GLOBAL BLOCKER '+name+': '+str(value.get('error') if isinstance(value,dict) else value),style='yellow'))
+    next_job = next_eligible_job(feed)
+    next_str = f" · next eligible {next_job.get('job')} @ {next_job.get('next_at_ist')}" if next_job else ' · no eligible slot'
+    parts.append(Text('GLOBAL SCHEDULE · heartbeat '+str(feed['tick'].get('checked_at_utc'))+' · '+admission_label(feed)+next_str+' · a scheduled/idle batch does not prove acquisition'))
+    notices, holds = format_blocker_notices(feed)
+    for notice in notices:
+        parts.append(Text(notice, style='yellow'))
+    for hold in holds:
+        parts.append(Text(hold, style='dim'))
     return Panel(Group(*parts),title='TRADING AI — '+('DOCUMENT DOWNLOADS' if view in ('downloads','ratings') else 'ACQUISITION MONITOR'),subtitle='Ctrl+C closes view · display selection never changes acquisition policy',border_style='cyan')
 
 

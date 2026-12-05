@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'ops/host'), str(ROOT / 'ops/activation'), str(ROOT)]
 import acquisition_lifecycle as lifecycle
 import acquisition_observations as observations
+from acquisition_monitor_view import admission_label, eligible_jobs, format_blocker_notices, lane_status_summary, next_eligible_job
 from scrapper.view.monitor import _clean_path, _display_outcome, _format_duration
 from rich.console import Console, Group
 from rich.live import Live
@@ -140,15 +141,38 @@ class ReceiptFeed:
             jobs[jobs.index(next(r for r in jobs if r['id'] == job['id']))] = job
         tick = read_json(state / 'last-tick.json') or {}
         blockers = {p.name: read_json(p) for p in state.glob('*.stopped.json')}
-        for name,value in blockers.items():
-            if isinstance(value,dict) and not value.get('error'):
-                stage=value.get('exchange')
-                job=next((j for j in jobs if j.get('exchange')==stage and j.get('updated_at')==value.get('finished_at_utc')),None)
+        for name, value in blockers.items():
+            if isinstance(value, dict) and not value.get('error'):
+                if value.get('administrative_hold') and value.get('reason'):
+                    blockers[name] = {**value, 'error': value['reason']}
+                    continue
+                stage = value.get('exchange')
+                job = next((j for j in jobs if j.get('exchange') == stage and j.get('updated_at') == value.get('finished_at_utc')), None)
                 if job:
-                    failure=next((r for r in reversed(log_records(state/job['id']/'runtime.log'))
-                        if r.get('stage') in ('execution_failure','stop') and r.get('error')),{})
-                    blockers[name]={**value,'error':failure.get('error') or f"Stage stopped (exit {value.get('exit_code','unknown')}); /logs --job {job['id']}"}
-                else:blockers[name]={**value,'error':f"Stage stopped (exit {value.get('exit_code','unknown')}); use /logs"}
+                    failure = next((r for r in reversed(log_records(state / job['id'] / 'runtime.log'))
+                        if r.get('stage') in ('execution_failure', 'stop') and r.get('error')), {})
+                    blockers[name] = {**value, 'error': failure.get('error') or f"Stage stopped (exit {value.get('exit_code', 'unknown')}); /logs --job {job['id']}"}
+                else:
+                    blockers[name] = {**value, 'error': f"Stage stopped (exit {value.get('exit_code', 'unknown')}); use /logs"}
+        lane_latest_success = {}
+        storage_hint = None
+        for job in jobs:
+            if job.get('state') == 'completed' and job.get('exchange'):
+                lane_latest_success.setdefault(job['exchange'], {'at': job.get('updated_at')})
+        for job in recent:
+            capacity = read_json(state / job['id'] / 'execution-storage-preflight.json')
+            if (isinstance(capacity, dict) and type(capacity.get('free_bytes')) is int
+                    and capacity.get('measured_at_utc')):
+                storage_hint = capacity
+                break
+        installed_release = None
+        workspace = state.resolve().parents[1]
+        if (workspace / 'artifacts/acquisition-releases/active.json').is_file():
+            from acquisition_release import active_root
+            try:
+                installed_release = active_root(workspace).name
+            except (OSError, ValueError, KeyError, RuntimeError):
+                pass
 
         try:
             schedule = lifecycle.schedule_status()
@@ -158,7 +182,9 @@ class ReceiptFeed:
             paused=lifecycle.PAUSE.exists(), tick=tick, jobs=jobs, companies=companies,
             document_receipt=document_receipt, document_receipts=document_receipts,
             historical_candles=self.candles.sample(),
-            blockers=blockers, schedule=schedule))
+            blockers=blockers, lane_latest_success=lane_latest_success,
+            installed_release=installed_release,
+            storage_hint=storage_hint, schedule=schedule))
 
 
 class Inspector:
@@ -379,8 +405,12 @@ def render_monitor(feed, inspection, view='all', compact=False):
     market_line = Text(f"Market: {market['status']} · focus subscriptions {subscribed} · "
                       f"daily coverage {daily.get('counts', 'UNKNOWN')} · "
                       f"missing sessions {daily.get('missing_sessions', 'UNKNOWN')}", style='cyan')
-    next_job = feed['schedule'].get('next_scheduled_batch') or {}
-    parts.append(Text(f"Heartbeat: {at(tick_at)}   |   Next: {next_job.get('job', 'unknown')} @ {at(next_job.get('next_at_ist'))}", style='cyan'))
+    next_job = next_eligible_job(feed)
+    release = feed.get('installed_release') or 'unknown'
+    parts.append(Text(f"Release: {release}   |   Admission: {admission_label(feed)}", style='dim'))
+    next_label = (f"{next_job.get('job', 'unknown')} @ {at(next_job.get('next_at_ist'))}"
+                  if next_job else (admission_label(feed) if paused or feed['schedule'].get('error') else 'none eligible'))
+    parts.append(Text(f"Heartbeat: {at(tick_at)}   |   Next eligible: {next_label}", style='cyan'))
     counts_title = f"QUEUE TOTALS · census {at(inspection.get('database_at'))}"
     counts = table(counts_title, ['Queue', 'Pending', 'Claimed / leased', 'Accepted / saved', 'Skipped', 'Retryable', 'Terminal'])
     counts.add_row('Financial companies', queue_count(db, 'screener_company_queue', {'pending'}),
@@ -453,25 +483,38 @@ def render_monitor(feed, inspection, view='all', compact=False):
         history.add_row(at(job['updated_at']), job['job'], styled(job['state']),
                         _format_duration(job['duration_seconds']), str(job.get('error') or ''))
     parts += [Text(''), history]
-    schedule = table('NEXT SLOTS · bounded batches, no missed-slot replay', ['Stage', 'Next · IST', 'Limit'])
+    schedule = table('NEXT ELIGIBLE SLOTS · bounded batches, no missed-slot replay', ['Stage', 'Next · IST', 'Limit'])
     financial = feed['schedule'].get('financial', {})
     limits = {'FINANCIAL': f"{financial.get('financial_max_companies', 2)} companies",
               'CAP': f"{financial.get('cap_max_checks', 40)} checks", 'DOCUMENT_DOWNLOAD': '1 download',
               'DOCUMENT_PROCESSING': '1 document'}
-    for job in feed['schedule'].get('jobs', [])[:6]:
-        schedule.add_row(job['job'], at(job.get('next_at_ist')), limits.get(job.get('exchange'), 'bounded slot'))
+    upcoming = eligible_jobs(feed)
+    for job in upcoming[:6]:
+        schedule.add_row(job['job'], at(job['next_at_ist']), limits.get(job.get('exchange'), 'bounded slot'))
+    if not upcoming:
+        schedule.add_row('None observed', '—', admission_label(feed))
     parts += [Text(''), schedule]
     operations_start = len(parts)
-    store = raw.get('storage') or {}
+    store = raw.get('storage') or feed.get('storage_hint') or {}
     free = store.get('free_bytes')
-    parts.append(Text(f"My Passport: {f'{free / 1e9:.1f} GB free (verified {at(checked)})' if free is not None else 'verification pending / unavailable'}", style='cyan'))
+    store_checked = store.get('measured_at_utc') or checked
+    capacity = f'{free / 1e9:.1f} GB free (measured {at(store_checked)})' if free is not None else 'verification pending / unavailable'
+    parts.append(Text(f"My Passport: {capacity}", style='cyan'))
+    lane_summary = [f"{lane}:{st}" for lane, st, _, _ in lane_status_summary(feed, active)]
+    parts.append(Text('Lanes: ' + ' · '.join(lane_summary), style='dim'))
     document = feed.get('document_receipt')
     if document:
         parts.append(Text(f"Latest document stage: {document.get('document_stage')} @ {at(document.get('finished_at_utc'))}\n{format_document_queue(document.get('queue_depth', {}))}", style='dim'))
-    expiry = feed['schedule'].get('document_expires_at_utc')
-    parts.append(Text(f"Document window: {'EXPIRED' if feed['schedule'].get('document_window_expired') else 'ends'} {at(expiry)}", style='yellow' if feed['schedule'].get('document_window_expired') else 'dim'))
-    for name, blocker in feed['blockers'].items():
-        parts.append(Text(blocker_message(name, blocker), style='yellow'))
+    if feed['schedule'].get('document_authorization_mode') == 'continuous':
+        parts.append(Text('Document schedule: continuous (bounded per-slot limits)', style='dim'))
+    else:
+        expiry = feed['schedule'].get('document_expires_at_utc')
+        parts.append(Text(f"Document window: {'EXPIRED' if feed['schedule'].get('document_window_expired') else 'ends'} {at(expiry)}", style='yellow' if feed['schedule'].get('document_window_expired') else 'dim'))
+    notices, holds = format_blocker_notices(feed)
+    for notice in notices:
+        parts.append(Text(notice, style='yellow'))
+    for hold in holds:
+        parts.append(Text(hold, style='dim'))
     for error in summary.get('detail_errors', []):
         parts.append(Text('Coverage/queue detail unavailable: ' + error, style='yellow'))
     if db and db.get('summary_error'):
@@ -511,7 +554,7 @@ def render_monitor(feed, inspection, view='all', compact=False):
                               queue_count(db,name,done),queue_count(db,name,skip),queue_count(db,name,retry_),queue_count(db,name,failed))
             line = lambda text, style='': Text(text, style=style, no_wrap=True, overflow='ellipsis')
             mini = [line(f"TRADING AI · {activity}", STYLE[state]),
-                line(f"Next slot: {next_job.get('job','unknown')} @ {at(next_job.get('next_at_ist'))}" + (' (paused)' if paused else ''), 'cyan'),
+                line(f"Next eligible: {next_label} · {admission_label(feed)}", 'cyan'),
                 line('Queue census: ' + at(inspection.get('database_at')) + ' · historical backlog included', 'dim'),
                 short,
                 line(f"Companies {label(companies)} · Financial pages {label(accepted)} · Extracted {label(extraction.get('ok'))}", 'dim'),
@@ -526,13 +569,12 @@ def render_monitor(feed, inspection, view='all', compact=False):
                 consolidated = f"{scopes['consolidated']:,}" if 'consolidated' in scopes else '—'
                 mini.append(line(f"{quarter_label(period)} · companies: Standalone {standalone} · Consolidated {consolidated}", 'cyan'))
             mini.append(line('Pending = waiting work · Retry = past failures · /coverage: quarterly detail', 'dim'))
+            doc_line = ('Documents: continuous schedule' if feed['schedule'].get('document_authorization_mode') == 'continuous'
+                        else f"Documents: {'EXPIRED' if feed['schedule'].get('document_window_expired') else 'window ends'} {at(feed['schedule'].get('document_expires_at_utc'))}")
             mini += [line(f"My Passport: {f'{free / 1e9:.1f} GB free' if free is not None else 'unavailable / not checked'}", 'cyan'),
-                     line(f"Documents: {'EXPIRED' if feed['schedule'].get('document_window_expired') else 'window ends'} {at(expiry)}", 'dim')]
-            for name, blocker in list(feed['blockers'].items())[:2]:
-                message = blocker_message(name, blocker)
-                if 'EMPTY_OR_REJECTED_ROWS' in str(blocker):
-                    message = f'BLOCKED {name}: validation failed · /bse explains · retries OFF'
-                mini.append(line(message, 'yellow'))
+                     line(doc_line, 'dim')]
+            for msg in (notices + holds)[:2]:
+                mini.append(line(msg, 'yellow' if msg in notices else 'dim'))
             errors = raw.get('inspection_errors', [])
             if errors:
                 mini.append(line('Inspection: ' + str(errors[0]), 'yellow'))
@@ -884,7 +926,8 @@ def shell():
             elif command in ('wake', 'shutdown'):
                 # An explicit typed command uses the existing lifecycle runner.
                 import subprocess
-                subprocess.run([str(ROOT/'scraper'), command, *args[1:]], check=False)
+                subprocess.run([sys.executable, '-B', str(ROOT/'ops/host/run_acquisition_lifecycle.py'),
+                                command, *args[1:]], check=False)
             else:
                 main([command, *args[1:]])
         except KeyboardInterrupt:

@@ -106,3 +106,66 @@ def test_redundant_commands_are_removed(command):
     result = subprocess.run(['/bin/bash', str(terminal.ROOT / 'ops/host/scraper_lifecycle.sh'), command],
                             capture_output=True, text=True, env={'PATH': '/usr/bin:/bin'})
     assert result.returncode == 2 and 'Use ./scraper monitor' in result.stderr
+
+
+def test_blocked_and_paused_slots_never_appear_as_next_eligible():
+    feed, inspection = snapshot()
+    feed['schedule'] = {
+        'jobs': [
+            {'job': 'current-financial', 'exchange': 'FINANCIAL', 'next_at_ist': '2026-12-04T17:15:00+05:30'},
+            {'job': 'document-discovery', 'exchange': 'DOCUMENT_DISCOVERY', 'next_at_ist': '2026-12-04T17:18:00+05:30'},
+        ],
+        'document_authorization_mode': 'continuous',
+    }
+    feed['blockers'] = {'FINANCIAL.stopped.json': {'error': 'Screener auth expired'}}
+    rendered = output(feed, inspection, width=140, height=50, compact=False)
+    assert 'Next eligible slot: document-discovery' in rendered
+    assert 'Next eligible slot: current-financial' not in rendered
+    assert 'Admission: PARTIAL (1 active / 1 held)' in rendered
+    feed['paused'] = True
+    paused_render = output(feed, inspection, width=140, height=50, compact=False)
+    assert 'Next eligible slot: PAUSED (global admissions disabled)' in paused_render
+    assert 'Admission: PAUSED (global)' in paused_render
+
+
+def test_administrative_hold_distinguished_from_active_error():
+    feed, inspection = snapshot()
+    feed['blockers'] = {
+        'DOCUMENT_PATROL.stopped.json': {'administrative_hold': True, 'reason': 'Intentionally paused'},
+        'NSE.stopped.json': {'error': 'HTTP 301 redirect'},
+    }
+    rendered = output(feed, inspection, width=140, height=50, compact=False)
+    assert 'PAUSED (admin hold) · DOCUMENT_PATROL: Intentionally paused' in rendered
+    assert 'NEEDS ATTENTION · NSE.stopped.json: HTTP 301 redirect' in rendered
+    assert 'NEEDS ATTENTION · DOCUMENT_PATROL' not in rendered
+
+
+def test_operational_visibility_fields_render_when_raw_storage_absent():
+    feed, inspection = snapshot()
+    feed['installed_release'] = 'acq-inline-peers-20261204T065911Z'
+    feed['lane_latest_success'] = {'CAP': {'at': '2026-12-04T11:29:14+00:00'}}
+    feed['pending_recovery'] = {'FINANCIAL': {'eligible_after_utc': '2026-12-04T12:47:54+00:00'}}
+    feed['blockers'] = {'FINANCIAL.stopped.json': {'error': 'Auth refresh complete'}}
+    feed['storage_hint'] = {'free_bytes': 319221452800, 'measured_at_utc': '2026-12-04T11:25:32+00:00'}
+    feed['schedule'] = {'jobs': [
+        {'job': 'market-cap', 'exchange': 'CAP', 'next_at_ist': '2026-12-04T17:30:00+05:30'},
+    ], 'document_authorization_mode': 'continuous'}
+    rendered = output(feed, inspection, width=140, height=50, compact=False)
+    assert 'Release: acq-inline-peers-20261204T065911Z' in rendered
+    assert 'FINANCIAL:PENDING' in rendered
+    assert 'CAP:ACTIVE (ok 04 Dec 16:59 IST)' in rendered
+    assert '319.2 GB free' in rendered
+    assert 'Document schedule: continuous' in rendered
+    assert 'pending canary eligible 04 Dec 18:17 IST' in rendered
+
+
+def test_unreadable_stop_and_unavailable_schedule_never_mark_lane_active():
+    from acquisition_monitor_view import admission_label, lane_status_summary, next_eligible_job
+
+    feed = {'blockers': {'CAP.stopped.json': None},
+            'schedule': {'error': 'schedule did not load'}}
+    lanes = {lane: state for lane, state, _, _ in lane_status_summary(feed)}
+    assert lanes['CAP'] == 'STOPPED'
+    assert lanes['FINANCIAL'] == 'UNKNOWN'
+    assert admission_label(feed) == 'UNKNOWN (schedule unavailable)'
+    assert next_eligible_job(feed) is None

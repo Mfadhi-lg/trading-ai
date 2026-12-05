@@ -139,6 +139,22 @@ def _shareholding_total_anomalies(
     return len(anomalies), "; ".join(anomalies) if anomalies else None
 
 
+def _peer_metric_coverage(conn, parse_id):
+    rows = conn.execute(
+        """SELECT metric_code, metric_label_raw, COUNT(*) AS observations,
+                  SUM(CASE WHEN missing_kind IS NULL AND value_decimal IS NULL
+                           THEN 1 ELSE 0 END) AS untyped
+           FROM peer_observations WHERE parse_id=?
+           GROUP BY metric_code, metric_label_raw""",
+        (parse_id,),
+    ).fetchall()
+    recognized = [row for row in rows if row["metric_code"] is not None]
+    labels = sorted({row["metric_label_raw"] for row in rows if row["metric_code"] is None})
+    return (sum(row["observations"] for row in recognized),
+            sum(row["untyped"] for row in recognized),
+            ", ".join(labels) if labels else None)
+
+
 @atomic_repository('validation')
 def validate_peer_parse(
     conn: sqlite3.Connection,
@@ -165,16 +181,7 @@ def validate_peer_parse(
            WHERE parse_id=? AND row_kind='company'""",
         (parse_id,),
     ).fetchone()["n"]
-    numeric_failures = conn.execute(
-        """SELECT COUNT(*) AS n FROM peer_observations
-           WHERE parse_id=? AND missing_kind IS NULL AND value_decimal IS NULL""",
-        (parse_id,),
-    ).fetchone()["n"]
-    unknown_metrics = conn.execute(
-        statement(conn, """SELECT GROUP_CONCAT(DISTINCT metric_label_raw) AS labels
-           FROM peer_observations WHERE parse_id=? AND metric_code IS NULL""", "SELECT STRING_AGG(DISTINCT metric_label_raw::text, ',') AS labels\n           FROM peer_observations WHERE parse_id=? AND metric_code IS NULL"),
-        (parse_id,),
-    ).fetchone()["labels"]
+    recognized_count, numeric_failures, unknown_metrics = _peer_metric_coverage(conn, parse_id)
     placeholder_count = conn.execute(
         """SELECT COUNT(*) AS n FROM source_table_cells stc
            JOIN source_sections ss ON ss.section_id=stc.section_id
@@ -186,7 +193,7 @@ def validate_peer_parse(
         """SELECT peer_source_company_id, peer_source_url,
                   COUNT(*) AS metric_count
            FROM peer_observations
-           WHERE parse_id=? AND is_subject_company=1
+           WHERE parse_id=? AND is_subject_company=1 AND metric_code IS NOT NULL
            GROUP BY peer_source_company_id, peer_source_url""",
         (parse_id,),
     ).fetchall()
@@ -202,6 +209,7 @@ def validate_peer_parse(
             expected_source_company_id=expected_source_company_id,
             expected_symbol=expected_symbol,
             numeric_failures=numeric_failures,
+            recognized_count=recognized_count,
             observation_count=observation_count,
             placeholder_count=placeholder_count,
             source_cell_count=source_cell_count,
@@ -559,17 +567,15 @@ def validate_parse(
     peer_observation_count = 0
     peer_placeholder_count = 0
     peer_untyped = 0
+    peer_recognized_count = 0
+    peer_unknown_metrics = None
     peer_subject_count = 0
     if peer_parse_id is not None:
         peer_observation_count = conn.execute(
             "SELECT COUNT(*) AS n FROM peer_observations WHERE parse_id=?",
             (peer_parse_id,),
         ).fetchone()["n"]
-        peer_untyped = conn.execute(
-            """SELECT COUNT(*) AS n FROM peer_observations
-               WHERE parse_id=? AND missing_kind IS NULL AND value_decimal IS NULL""",
-            (peer_parse_id,),
-        ).fetchone()["n"]
+        peer_recognized_count, peer_untyped, peer_unknown_metrics = _peer_metric_coverage(conn, peer_parse_id)
         peer_subject_count = conn.execute(
             """SELECT COUNT(DISTINCT peer_source_company_id) AS n
                FROM peer_observations
@@ -662,9 +668,11 @@ def validate_parse(
             peer_observation_count=peer_observation_count,
             peer_parse_id=peer_parse_id,
             peer_placeholder_count=peer_placeholder_count,
+            peer_recognized_count=peer_recognized_count,
             peer_subject_count=peer_subject_count,
             peer_supplement_ok=peer_supplement_ok,
             peer_untyped=peer_untyped,
+            peer_unknown_metrics=peer_unknown_metrics,
         )
     )
     created = _utc_now()

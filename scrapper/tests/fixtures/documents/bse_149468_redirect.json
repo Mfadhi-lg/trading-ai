@@ -1,0 +1,11 @@
+{
+  "download_job_id": 149468,
+  "download_attempt_id": 90708,
+  "url": "https://www.bseindia.com/stockinfo/AnnPdfOpen.aspx?Pname=f6d975f7-5c0b-4765-a35a-a0255d78fba3.pdf",
+  "status": 302,
+  "headers": {
+    "content-length": "212",
+    "content-type": "text/html; charset=utf-8",
+    "location": "https://www.bseindia.com/xml-data/corpfiling/AttachHis/f6d975f7-5c0b-4765-a35a-a0255d78fba3.pdf"
+  }
+}

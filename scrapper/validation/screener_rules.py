@@ -12,6 +12,7 @@ def peer_fragment_rules(
     expected_source_company_id,
     expected_symbol,
     numeric_failures,
+    recognized_count,
     observation_count,
     placeholder_count,
     source_cell_count,
@@ -24,14 +25,19 @@ def peer_fragment_rules(
          "source_cells>0,companies>0", f"source_cells={source_cell_count},companies={company_count}"),
         ("peer_table_not_placeholder", "error", placeholder_count == 0,
          "0", str(placeholder_count)),
-        ("peer_table_numeric_cells", "error", observation_count > 0 and numeric_failures == 0,
-         "observations>0,untyped=0", f"observations={observation_count},untyped={numeric_failures}"),
+        peer_numeric_rule(recognized_count, numeric_failures),
         ("peer_table_subject_match", "error", subject_ok,
          f"{expected_source_company_id}:{expected_symbol}",
          f"matches={len(subject)}"),
         ("known_peer_metrics", "manual_review", unknown_metrics is None,
          "none", unknown_metrics),
     ]
+
+
+def peer_numeric_rule(recognized_count, untyped):
+    return ("peer_table_numeric_cells", "error", recognized_count > 0 and untyped == 0,
+            "recognized>0,untyped_recognized=0",
+            f"recognized={recognized_count},untyped_recognized={untyped}")
 
 
 def identity_rules(
@@ -399,9 +405,11 @@ def peer_supplement_rules(
     peer_observation_count,
     peer_parse_id,
     peer_placeholder_count,
+    peer_recognized_count,
     peer_subject_count,
     peer_supplement_ok,
     peer_untyped,
+    peer_unknown_metrics,
 ):
     return [
         (
@@ -421,13 +429,9 @@ def peer_supplement_rules(
             "placeholder=0,observations>0",
             f"placeholder={peer_placeholder_count},observations={peer_observation_count}",
         ),
-        (
-            "peer_table_numeric_cells",
-            "error",
-            peer_observation_count > 0 and peer_untyped == 0,
-            "observations>0,untyped=0",
-            f"observations={peer_observation_count},untyped={peer_untyped}",
-        ),
+        peer_numeric_rule(peer_recognized_count, peer_untyped),
+        ("known_peer_metrics", "warning", peer_unknown_metrics is None,
+         "none", peer_unknown_metrics),
         (
             "peer_table_subject_match",
             "error",

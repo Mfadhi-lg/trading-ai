@@ -76,6 +76,7 @@ jobs:
           ops/activation/test_financial_screen_refresh.py
           ops/host/test_acquisition_terminal.py
           ops/host/test_monitor_usability.py
+          ops/host/test_unified_monitor.py
       - name: Data-integrity and fixture gates
         timeout-minutes: 3
         run: python -m unittest scrapper.tests.test_ml_reporting_contract -v

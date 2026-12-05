@@ -21,18 +21,18 @@
     },
     {
       "path": ".github/workflows/ml-readiness.yml",
-      "source_sha256": "e98023e58e0b141f1722336f677c60de58f21b117bdaed6277fded9af759d7f7",
+      "source_sha256": "c38cd24eff5292be36c7560317b2a4bc10390f7073cb447c195d5e1acec902fd",
       "owner": "Maintainers of .github/workflows",
       "follow_up": "https://github.com/Mfadhi-lg/trading-ai/issues/107",
-      "reviewed_source_sha256": "e98023e58e0b141f1722336f677c60de58f21b117bdaed6277fded9af759d7f7",
+      "reviewed_source_sha256": "c38cd24eff5292be36c7560317b2a4bc10390f7073cb447c195d5e1acec902fd",
       "classification": "compatibility/test",
       "store": "configuration references only; isolated CI roots/disposable PostgreSQL service or configured development/legacy runtime mounts",
       "intent": "Configuration/launcher evidence; inspect selected backend and mount/write-root wiring before runtime use.",
       "backend_guard": "No connection executed by inventory. CI job isolation and explicit runtime backend configuration are separate contracts.",
       "disposition": "Preserve CI isolation and legacy SQLite support; changes require source review. Existing workflow/configuration is not proof of live runtime health.",
       "sites": [
-        {"line": 38,"symbol": "<embedded/config>","kind": "embedded/config","sha256": "7e9023d0bb5fc1e282edb2c5b6c885d08f97efe6b0c27b1d6974f794e03c37ec","scope_sha256": "e98023e58e0b141f1722336f677c60de58f21b117bdaed6277fded9af759d7f7","branch_hints": []},
-        {"line": 109,"symbol": "<embedded/config>","kind": "embedded/config","sha256": "7e9023d0bb5fc1e282edb2c5b6c885d08f97efe6b0c27b1d6974f794e03c37ec","scope_sha256": "e98023e58e0b141f1722336f677c60de58f21b117bdaed6277fded9af759d7f7","branch_hints": []}
+        {"line": 38,"symbol": "<embedded/config>","kind": "embedded/config","sha256": "7e9023d0bb5fc1e282edb2c5b6c885d08f97efe6b0c27b1d6974f794e03c37ec","scope_sha256": "c38cd24eff5292be36c7560317b2a4bc10390f7073cb447c195d5e1acec902fd","branch_hints": []},
+        {"line": 110,"symbol": "<embedded/config>","kind": "embedded/config","sha256": "7e9023d0bb5fc1e282edb2c5b6c885d08f97efe6b0c27b1d6974f794e03c37ec","scope_sha256": "c38cd24eff5292be36c7560317b2a4bc10390f7073cb447c195d5e1acec902fd","branch_hints": []}
       ],
       "caller_references": [
       ]
@@ -980,17 +980,17 @@
     },
     {
       "path": "ops/activation/phase4_routine_runtime.py",
-      "source_sha256": "deb1e4931b5ea94275f0b12e21e6e1f3c0f5d0830bfbab7cc4800a6ea869c41a",
+      "source_sha256": "892881ccdea95c771d1c17675a7cc4e62f9f7630762543c289a2adcaa8d1affd",
       "owner": "Maintainers of ops/activation",
       "follow_up": "https://github.com/Mfadhi-lg/trading-ai/issues/107",
-      "reviewed_source_sha256": "deb1e4931b5ea94275f0b12e21e6e1f3c0f5d0830bfbab7cc4800a6ea869c41a",
+      "reviewed_source_sha256": "892881ccdea95c771d1c17675a7cc4e62f9f7630762543c289a2adcaa8d1affd",
       "classification": "live application",
       "store": "canonical application database through caller-supplied connection; logical SCRAPER_DB_PATH",
       "intent": "Static SQL/query candidates: SELECT; dynamic queries require caller review.",
       "backend_guard": "Routing evidence in hashed source: connect. Review the listed symbols and callers; helper presence alone is not proof of native safety.",
       "disposition": "Retain reviewed source baseline; explicit backend alternatives/caller routing remain required. New or changed query sites require review; native compatibility is not inferred from classification.",
       "sites": [
-        {"line": 138,"symbol": "main","kind": "dynamic query","sha256": "bbce5d7a3a065513d0fb2124fe1bccdc9ffe0f8c62eb5a9b400082ef924f5352","scope_sha256": "81192b3150967611c0952a30e8649d44a4be11a6322f42a3444096ac4d5231eb","branch_hints": []}
+        {"line": 142,"symbol": "main","kind": "dynamic query","sha256": "bbce5d7a3a065513d0fb2124fe1bccdc9ffe0f8c62eb5a9b400082ef924f5352","scope_sha256": "3d85a55b2dc898a965a2578323baae4bdefa4e7456115adf051d15af5481a622","branch_hints": []}
       ],
       "caller_references": [
         {"path": "ops/activation/acquisition_recovery_integrity_benchmark.py","line": 15},
@@ -2152,7 +2152,7 @@
         {"path": "ops/activation/acquisition_recovery_inspect_runtime.py","line": 134},
         {"path": "ops/activation/financial_screen_refresh.py","line": 144},
         {"path": "ops/activation/step3_financial_runtime.py","line": 51},
-        {"path": "ops/host/acquisition_quarter_view.py","line": 49},
+        {"path": "ops/host/acquisition_quarter_view.py","line": 50},
         {"path": "ops/host/report_actual_download_recovery.py","line": 112},
         {"path": "scrapper/commands/quarter_documents.py","line": 23},
         {"path": "scrapper/commands/quarter_documents.py","line": 28},
@@ -3659,7 +3659,7 @@
         {"path": "scrapper/commands/browser_rating_recovery.py","line": 256},
         {"path": "scrapper/operations/workers/roles.py","line": 37},
         {"path": "scrapper/pipeline/credit_rating_downloads.py","line": 488},
-        {"path": "scrapper/workflows/documents/download.py","line": 148}
+        {"path": "scrapper/workflows/documents/download.py","line": 149}
       ]
     },
     {
@@ -4604,20 +4604,18 @@
     },
     {
       "path": "scrapper/validation/screener.py",
-      "source_sha256": "ae5fc2f450dad0f509618eb4a3e7a41f72ba11447a5d83349910e749dfa0d65e",
+      "source_sha256": "b9b6ffce597b1ce323caf4b10523f843bf4b1fb84add4e9b959cebc82173c23a",
       "owner": "Maintainers of scrapper/validation",
       "follow_up": "https://github.com/Mfadhi-lg/trading-ai/issues/107",
-      "reviewed_source_sha256": "ae5fc2f450dad0f509618eb4a3e7a41f72ba11447a5d83349910e749dfa0d65e",
+      "reviewed_source_sha256": "b9b6ffce597b1ce323caf4b10523f843bf4b1fb84add4e9b959cebc82173c23a",
       "classification": "live application",
       "store": "canonical application database through caller-supplied connection; logical SCRAPER_DB_PATH",
       "intent": "Static SQL/query candidates: INSERT, SELECT, UPDATE; dynamic queries require caller review.",
       "backend_guard": "Routing evidence in hashed source: is_postgresql, statement. Review the listed symbols and callers; helper presence alone is not proof of native safety.",
       "disposition": "Retain reviewed source baseline; explicit backend alternatives/caller routing remain required. New or changed query sites require review; native compatibility is not inferred from classification.",
       "sites": [
-        {"line": 173,"symbol": "validate_peer_parse","kind": "dynamic query","sha256": "7f21cc69c5ca4b06798fcd0c68a79542e2ff377079e182ead4af05e7ced63d6d","scope_sha256": "a196333ba194df761b9d590565a27033e760ac6d97547afc1ca7816bf64ce787","branch_hints": []},
-        {"line": 174,"symbol": "validate_peer_parse","kind": "SQLite SQL","sha256": "4dbbd2e508caab41b4a65c014f7c9323e68969d82a9391d92636697239f4ca08","scope_sha256": "a196333ba194df761b9d590565a27033e760ac6d97547afc1ca7816bf64ce787","branch_hints": []},
-        {"line": 293,"symbol": "validate_parse","kind": "dynamic query","sha256": "f56a4e08e7a7db592f6d15374b3bd52883451b3ee6fe35c5bbf9f7fd6f81b88d","scope_sha256": "ad32510f37fb886f7503e9cc5c09727ef4587c0fdfdddf3f7ec7af0221a52d9b","branch_hints": []},
-        {"line": 294,"symbol": "validate_parse","kind": "SQLite SQL","sha256": "bfa9408865ee4e65fa6b06a3030205134c24f7f08a0c44b475bce02ca8d57b7e","scope_sha256": "ad32510f37fb886f7503e9cc5c09727ef4587c0fdfdddf3f7ec7af0221a52d9b","branch_hints": []}
+        {"line": 301,"symbol": "validate_parse","kind": "dynamic query","sha256": "f56a4e08e7a7db592f6d15374b3bd52883451b3ee6fe35c5bbf9f7fd6f81b88d","scope_sha256": "3c971b064df2db6b7257cf5dce6f2654369f46394e1449a8b2424f7552620293","branch_hints": []},
+        {"line": 302,"symbol": "validate_parse","kind": "SQLite SQL","sha256": "bfa9408865ee4e65fa6b06a3030205134c24f7f08a0c44b475bce02ca8d57b7e","scope_sha256": "3c971b064df2db6b7257cf5dce6f2654369f46394e1449a8b2424f7552620293","branch_hints": []}
       ],
       "caller_references": [
         {"path": "ops/activation/acquisition_recovery_inspect_runtime.py","line": 134},
@@ -4740,20 +4738,21 @@
         {"line": 107,"symbol": "_fetch_average_run_seconds","kind": "SQLite SQL","sha256": "5827e4d13db7c86292574c96dbed6bd3581bb52cf43c4b423e2514de217e5983","scope_sha256": "99595362c61b3fac2155b0827db35dde7c0694076efe29e86d946fc92c6c03e7","branch_hints": []}
       ],
       "caller_references": [
+        {"path": ".github/workflows/ml-readiness.yml","line": 79},
         {"path": "ops/activation/step3_financial_runtime.py","line": 149},
         {"path": "ops/host/acquisition_monitor_view.py","line": 12},
         {"path": "ops/host/acquisition_queries.py","line": 106},
         {"path": "ops/host/acquisition_queries.py","line": 109},
         {"path": "ops/host/acquisition_queries.py","line": 141},
-        {"path": "ops/host/acquisition_terminal.py","line": 23},
-        {"path": "ops/host/acquisition_terminal.py","line": 375},
+        {"path": "ops/host/acquisition_terminal.py","line": 24},
+        {"path": "ops/host/acquisition_terminal.py","line": 401},
         {"path": "ops/host/actual_download_audit.py","line": 189},
         {"path": "ops/host/technical_market_updates.py","line": 34},
         {"path": "scrapper/operations/coordinator/collection.py","line": 14},
         {"path": "scrapper/view/__init__.py","line": 11},
         {"path": "scrapper/view/download_monitor.py","line": 23},
         {"path": "scrapper/view/shell.py","line": 33},
-        {"path": "scrapper/workflows/documents/download.py","line": 182}
+        {"path": "scrapper/workflows/documents/download.py","line": 183}
       ]
     },
     {
@@ -4789,7 +4788,7 @@
         {"path": "ops/activation/production_ownership.py","line": 101},
         {"path": "ops/host/acquisition_lifecycle.py","line": 173},
         {"path": "ops/host/acquisition_queries.py","line": 168},
-        {"path": "ops/host/acquisition_terminal.py","line": 348},
+        {"path": "ops/host/acquisition_terminal.py","line": 374},
         {"path": "scrapper/view/__init__.py","line": 3},
         {"path": "scrapper/view/shell.py","line": 35}
       ]
@@ -4813,7 +4812,7 @@
         {"path": "ops/activation/acquisition_recovery_inspect_runtime.py","line": 134},
         {"path": "ops/activation/financial_screen_refresh.py","line": 144},
         {"path": "ops/activation/step3_financial_runtime.py","line": 51},
-        {"path": "ops/host/acquisition_quarter_view.py","line": 49},
+        {"path": "ops/host/acquisition_quarter_view.py","line": 50},
         {"path": "ops/host/report_actual_download_recovery.py","line": 112},
         {"path": "scrapper/commands/quarter_documents.py","line": 23},
         {"path": "scrapper/commands/quarter_documents.py","line": 28},

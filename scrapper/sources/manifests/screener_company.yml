@@ -1,5 +1,5 @@
 {
-  "manifest_version": "1.4.1",
+  "manifest_version": "1.4.2",
   "page_type": "screener_company",
   "fixture_contract": "LAURUSLABS consolidated and standalone, NTPCGREEN consolidated, and the five-company P02 pilot saved 2026-08-04",
   "presence_evidence": "1.4.0 marks a component optional only where the saved corpus of 337 collected company responses shows the source omitting it: benchmark index tags (48 pages), the entitled quarterly-insights tab, FII and DII shareholder drill-downs (3 and 4 pages), Key Points commentary (3 pages), and the related-party action (1 page). No page in that corpus carried a component the manifest does not list.",
@@ -45,7 +45,7 @@
     {"code": "company_header", "selector": "#top", "status": "capture", "source": "main_response_html", "implementation": "identity, quote_header, ratio_panel, company_profile"},
     {"code": "chart", "selector": "section#chart", "status": "deferred", "source": "first_party_chart_requests", "deferral_approval": "S14-CHART-SERIES"},
     {"code": "pros_cons", "selector": "section#analysis", "status": "capture", "source": "main_response_html", "implementation": "pros_cons source section and company_text observations"},
-    {"code": "peer_table", "selector": "section#peers", "status": "capture", "source": "/api/company/{warehouse_id}/peers/", "implementation": "supplemental screener-peer-table parse artifact"},
+    {"code": "peer_table", "selector": "section#peers", "status": "capture", "source": "main_response_html or /api/company/{warehouse_id}/peers/", "implementation": "supplemental screener-peer-table parse artifact"},
     {"code": "quarterly_results", "selector": "section#quarters", "status": "capture", "source": "main_response_html", "implementation": "quarters source section and financial observations"},
     {"code": "profit_loss", "selector": "section#profit-loss", "status": "capture", "source": "main_response_html", "implementation": "pnl and growth source sections"},
     {"code": "balance_sheet", "selector": "section#balance-sheet", "status": "capture", "source": "main_response_html", "implementation": "balance_sheet source section and financial observations"},
@@ -60,6 +60,7 @@
     {"heading": "Key Points", "status": "deferred", "source": "#top .company-profile .commentary and /wiki/company/{company_id}/commentary/v2/", "presence_condition": "The source renders this block only when it holds curated commentary for the company; absence carries no company data.", "deferral_approval": "S14-KEY-POINTS"}
   ],
   "tables": [
+    {"section": "peers", "table_index": 0, "code": "inline_peer_table", "status": "conditional", "source": "main_response_html", "condition": "The source may render the comparison inline. Validate and link the same-blob supplemental parse, or use the separately saved fragment when the page only has a placeholder."},
     {"section": "quarters", "table_index": 0, "code": "quarterly_results", "status": "capture", "source": "main_response_html"},
     {"section": "profit-loss", "table_index": 0, "code": "profit_loss", "status": "capture", "source": "main_response_html"},
     {"section": "profit-loss", "table_index": 1, "code": "compounded_sales_growth", "status": "capture", "source": "main_response_html"},

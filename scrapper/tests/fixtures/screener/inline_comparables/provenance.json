@@ -1,0 +1,34 @@
+[
+  {
+    "fetch_id": 93588,
+    "resource_kind": "company_page",
+    "requested_url": "https://www.screener.in/company/FIVESTAR/",
+    "final_url": "https://www.screener.in/company/FIVESTAR/",
+    "fetched_at_utc": "2026-12-04T12:48:53+00:00",
+    "http_status": 200,
+    "fetch_status": "ok",
+    "content_sha256": "9e775fdbe71f7f103b03d40d5cfb91d9c3cc9309ce293e816885e5b42e1eea1f",
+    "content_type": "text/html; charset=utf-8",
+    "encoding": "utf-8",
+    "byte_size": 244863,
+    "blob_id": 161214,
+    "source_company_id": "1275356",
+    "fixture_sha256": "db324877e74e1df6af4310517e40d19e1f748c3cf2c307615a8d45efba04aa47"
+  },
+  {
+    "fetch_id": 93587,
+    "resource_kind": "company_page",
+    "requested_url": "https://www.screener.in/company/GOLDIAM/",
+    "final_url": "https://www.screener.in/company/GOLDIAM/",
+    "fetched_at_utc": "2026-12-04T12:48:49+00:00",
+    "http_status": 200,
+    "fetch_status": "ok",
+    "content_sha256": "aed845fc47ba8c80af693f465ade84b904b011417b266d3762839f16869a4064",
+    "content_type": "text/html; charset=utf-8",
+    "encoding": "utf-8",
+    "byte_size": 234330,
+    "blob_id": 161213,
+    "source_company_id": "1177",
+    "fixture_sha256": "5876db7a6529f941df526e0a0b757f338f5bb2dbf2ea46e393d3afbd739703d9"
+  }
+]

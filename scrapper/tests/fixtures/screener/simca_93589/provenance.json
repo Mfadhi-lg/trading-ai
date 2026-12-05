@@ -1,0 +1,238 @@
+{
+  "fetches": [
+    {
+      "fetch_id": 93589,
+      "resource_kind": "company_page",
+      "requested_url": "https://www.screener.in/company/SIMCA/",
+      "final_url": "https://www.screener.in/company/SIMCA/",
+      "fetched_at_utc": "2026-12-04T12:51:58+00:00",
+      "http_status": 200,
+      "fetch_status": "ok",
+      "content_sha256": "be3238578053a2ca905a33c1431e0c42ad9d69458103fe5428192c15df058924",
+      "content_type": "text/html; charset=utf-8",
+      "encoding": "utf-8",
+      "byte_size": 168635,
+      "blob_id": 161215,
+      "fixture_sha256": "fe73c4249b906ab8e22682272d8feef2b832638431070cbc469a5027d40caaea"
+    },
+    {
+      "fetch_id": 93590,
+      "resource_kind": "quick_ratios",
+      "requested_url": "https://www.screener.in/api/company/155011355/quick_ratios/",
+      "final_url": "https://www.screener.in/api/company/155011355/quick_ratios/",
+      "fetched_at_utc": "2026-12-04T12:51:58+00:00",
+      "http_status": 200,
+      "fetch_status": "ok",
+      "content_sha256": "c1d5915de8ce40ab6b0f9d073e90980d7d475524340d871ecfd44af026ae6d02",
+      "content_type": "text/html; charset=utf-8",
+      "encoding": "utf-8",
+      "byte_size": 4677,
+      "blob_id": 161216,
+      "fixture_sha256": "c1d5915de8ce40ab6b0f9d073e90980d7d475524340d871ecfd44af026ae6d02"
+    },
+    {
+      "fetch_id": 93591,
+      "resource_kind": "commentary",
+      "requested_url": "https://www.screener.in/wiki/company/1285975/commentary/v2/",
+      "final_url": "https://www.screener.in/wiki/company/1285975/commentary/v2/",
+      "fetched_at_utc": "2026-12-04T12:51:58+00:00",
+      "http_status": 200,
+      "fetch_status": "ok",
+      "content_sha256": "b5c4483844aef0385f52874de41734c87c5218f1b5f880662984cd9ca0c5fa8f",
+      "content_type": "text/html; charset=utf-8",
+      "encoding": "utf-8",
+      "byte_size": 8526,
+      "blob_id": 161217,
+      "fixture_sha256": "b5c4483844aef0385f52874de41734c87c5218f1b5f880662984cd9ca0c5fa8f"
+    }
+  ],
+  "parse": {
+    "parse_id": 39366,
+    "blob_id": 161215,
+    "parser_name": "screener-peer-table",
+    "parser_version": "0.10.0",
+    "validation_status": "failed"
+  },
+  "untyped_observations": [
+    {
+      "row": 1,
+      "column": 2,
+      "label": "% of revenue DOOH Rev % Digital/DOOH revenue share",
+      "label_raw": "\n\n% of revenue\n\nDOOH Rev %\nDigital/DOOH revenue share\n\n",
+      "raw_text": "\n\n26\n\n\n\nDigital/DOOH revenue share · Mar 2026\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "26 Digital/DOOH revenue share · Mar 2026 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 1,
+      "column": 4,
+      "label": "% of revenue Govt Rev % Government/PSU revenue share",
+      "label_raw": "\n\n% of revenue\n\nGovt Rev %\nGovernment/PSU revenue share\n\n",
+      "raw_text": "\n\n29\n\n\n\nGovernment/PSU revenue share · Dec 2025\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "29 Government/PSU revenue share · Dec 2025 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 1,
+      "column": 5,
+      "label": "clients Clients Active clients",
+      "label_raw": "\n\nclients\n\nClients\nActive clients\n\n",
+      "raw_text": "\n\n1,730\n\n\n\nActive clients · Mar 2026\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "1,730 Active clients · Mar 2026 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 1,
+      "column": 6,
+      "label": "% of revenue Core Geo % Core geography revenue share",
+      "label_raw": "\n\n% of revenue\n\nCore Geo %\nCore geography revenue share\n\n",
+      "raw_text": "\n\n52\n\n\n\nCore geography revenue share · Dec 2025\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "52 Core geography revenue share · Dec 2025 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 2,
+      "column": 2,
+      "label": "% of revenue DOOH Rev % Digital/DOOH revenue share",
+      "label_raw": "\n\n% of revenue\n\nDOOH Rev %\nDigital/DOOH revenue share\n\n",
+      "raw_text": "\n\n20\n\n\n\nDigital/DOOH revenue share · Mar 2025\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "20 Digital/DOOH revenue share · Mar 2025 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 2,
+      "column": 3,
+      "label": "screens/panels DOOH Units Digital/DOOH display units",
+      "label_raw": "\n\nscreens/panels\n\nDOOH Units\nDigital/DOOH display units\n\n",
+      "raw_text": "\n\n400\n\n\n\nDigital/DOOH display units · Mar 2026\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "400 Digital/DOOH display units · Mar 2026 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 2,
+      "column": 5,
+      "label": "clients Clients Active clients",
+      "label_raw": "\n\nclients\n\nClients\nActive clients\n\n",
+      "raw_text": "\n\n5,000\n\n\n\nActive clients · Mar 2026\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "5,000 Active clients · Mar 2026 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 3,
+      "column": 2,
+      "label": "% of revenue DOOH Rev % Digital/DOOH revenue share",
+      "label_raw": "\n\n% of revenue\n\nDOOH Rev %\nDigital/DOOH revenue share\n\n",
+      "raw_text": "\n\n36\n\n\n\nDigital/DOOH revenue share · Dec 2025\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "36 Digital/DOOH revenue share · Dec 2025 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 3,
+      "column": 3,
+      "label": "screens/panels DOOH Units Digital/DOOH display units",
+      "label_raw": "\n\nscreens/panels\n\nDOOH Units\nDigital/DOOH display units\n\n",
+      "raw_text": "\n\n14\n\n\n\nDigital/DOOH display units · Jun 2026\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "14 Digital/DOOH display units · Jun 2026 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 3,
+      "column": 4,
+      "label": "% of revenue Govt Rev % Government/PSU revenue share",
+      "label_raw": "\n\n% of revenue\n\nGovt Rev %\nGovernment/PSU revenue share\n\n",
+      "raw_text": "\n\n6\n\n\n\nGovernment/PSU revenue share · Dec 2025\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "6 Government/PSU revenue share · Dec 2025 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 3,
+      "column": 5,
+      "label": "clients Clients Active clients",
+      "label_raw": "\n\nclients\n\nClients\nActive clients\n\n",
+      "raw_text": "\n\n133\n\n\n\nActive clients · Dec 2025\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "133 Active clients · Dec 2025 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 3,
+      "column": 6,
+      "label": "% of revenue Core Geo % Core geography revenue share",
+      "label_raw": "\n\n% of revenue\n\nCore Geo %\nCore geography revenue share\n\n",
+      "raw_text": "\n\n81\n\n\n\nCore geography revenue share · Dec 2025\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "81 Core geography revenue share · Dec 2025 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 4,
+      "column": 3,
+      "label": "screens/panels DOOH Units Digital/DOOH display units",
+      "label_raw": "\n\nscreens/panels\n\nDOOH Units\nDigital/DOOH display units\n\n",
+      "raw_text": "\n\n95\n\n\n\nDigital/DOOH display units · Mar 2026\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "95 Digital/DOOH display units · Mar 2026 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 4,
+      "column": 4,
+      "label": "% of revenue Govt Rev % Government/PSU revenue share",
+      "label_raw": "\n\n% of revenue\n\nGovt Rev %\nGovernment/PSU revenue share\n\n",
+      "raw_text": "\n\n37\n\n\n\nGovernment/PSU revenue share · Mar 2026\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "37 Government/PSU revenue share · Mar 2026 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 4,
+      "column": 5,
+      "label": "clients Clients Active clients",
+      "label_raw": "\n\nclients\n\nClients\nActive clients\n\n",
+      "raw_text": "\n\n2,000\n\n\n\nActive clients · Sep 2026\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "2,000 Active clients · Sep 2026 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 4,
+      "column": 6,
+      "label": "% of revenue Core Geo % Core geography revenue share",
+      "label_raw": "\n\n% of revenue\n\nCore Geo %\nCore geography revenue share\n\n",
+      "raw_text": "\n\n73\n\n\n\nCore geography revenue share · Mar 2026\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "73 Core geography revenue share · Mar 2026 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 5,
+      "column": 2,
+      "label": "% of revenue DOOH Rev % Digital/DOOH revenue share",
+      "label_raw": "\n\n% of revenue\n\nDOOH Rev %\nDigital/DOOH revenue share\n\n",
+      "raw_text": "\n\n6\n\n\n\nDigital/DOOH revenue share · Mar 2025\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "6 Digital/DOOH revenue share · Mar 2025 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 5,
+      "column": 3,
+      "label": "screens/panels DOOH Units Digital/DOOH display units",
+      "label_raw": "\n\nscreens/panels\n\nDOOH Units\nDigital/DOOH display units\n\n",
+      "raw_text": "\n\n230\n\n\n\nDigital/DOOH display units · Mar 2026\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "230 Digital/DOOH display units · Mar 2026 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 5,
+      "column": 4,
+      "label": "% of revenue Govt Rev % Government/PSU revenue share",
+      "label_raw": "\n\n% of revenue\n\nGovt Rev %\nGovernment/PSU revenue share\n\n",
+      "raw_text": "\n\n29\n\n\n\nGovernment/PSU revenue share · Mar 2025\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "29 Government/PSU revenue share · Mar 2025 Source",
+      "missing_kind": null
+    },
+    {
+      "row": 5,
+      "column": 6,
+      "label": "% of revenue Core Geo % Core geography revenue share",
+      "label_raw": "\n\n% of revenue\n\nCore Geo %\nCore geography revenue share\n\n",
+      "raw_text": "\n\n79\n\n\n\nCore geography revenue share · Mar 2025\n\n\n\n            Source\n\n\n\n\n\n",
+      "display": "79 Core geography revenue share · Mar 2025 Source",
+      "missing_kind": null
+    }
+  ]
+}

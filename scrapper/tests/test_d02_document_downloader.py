@@ -317,6 +317,109 @@ class DocumentDownloaderD02Tests(unittest.TestCase):
         self.assertEqual(result.result_status, "network_error")
         self.assertEqual(result.error_code, "unsafe_redirect")
 
+    def test_retained_bse_redirect_requires_one_exact_validated_hop(self):
+        evidence = json.loads((FIXTURES / 'bse_149468_redirect.json').read_text())
+        source = evidence['url']
+        destination = evidence['headers']['location']
+
+        def redirect(location=destination):
+            return FakeResponse(b'', url=source, status_code=evidence['status'],
+                                location=location, content_type=evidence['headers']['content-type'],
+                                content_length=int(evidence['headers']['content-length']))
+
+        pdf = (FIXTURES / 'd03_text.pdf').read_bytes()
+        first = redirect()
+        session = FakeSession({source: first, destination: FakeResponse(pdf, url=destination)})
+        result = download_url(source, artifact_type='presentation', session=session,
+                              policy=DownloadPolicy(max_redirects=1, max_bytes=len(pdf)))
+        self.assertTrue(result.is_validated)
+        self.assertEqual(result.body, pdf)
+        self.assertEqual(result.final_url, destination)
+        self.assertEqual(session.calls, [source, destination])
+        self.assertTrue(all(not call['allow_redirects'] for call in session.request_kwargs))
+        self.assertFalse(first.iterated)
+        self.assertEqual(result.redirects[0].status_code, 302)
+
+        from contextlib import closing
+        from scrapper.db.documents.download import persist_download_result
+        from scrapper.documents.recovery.finite_downloads import validate_campaign
+
+        with closing(connect(self.db_path)) as conn:
+            row = conn.execute(
+                "SELECT a.artifact_id, a.company_id, a.period_end, s.artifact_source_id "
+                "FROM document_artifacts a JOIN artifact_sources s USING(artifact_id) "
+                "WHERE a.artifact_type='presentation' ORDER BY s.artifact_source_id LIMIT 1"
+            ).fetchone()
+            with conn:
+                conn.execute("UPDATE artifact_sources SET document_url=? WHERE artifact_source_id=?",
+                             (source, row['artifact_source_id']))
+                conn.execute("""INSERT INTO artifact_download_scopes
+                    (scope_id, scope_kind, artifact_types_json, created_at_utc, updated_at_utc)
+                    VALUES ('bse-fixture','custom','["presentation"]',?,?)""", (OBSERVED, OBSERVED))
+                job_id = conn.execute("""INSERT INTO artifact_download_queue
+                    (artifact_id, requested_url, target_host, scope_id, status, attempt_count,
+                     next_attempt_at_utc, created_at_utc, updated_at_utc)
+                    VALUES (?,?,'www.bseindia.com','bse-fixture','RETRYABLE_FAILURE',1,?,?,?)""",
+                    (row['artifact_id'], source, OBSERVED, OBSERVED, OBSERVED)).lastrowid
+            selected = dict(row)
+            selected.update(download_job_id=job_id, requested_url=source, target_host='www.bseindia.com',
+                            redirect_destination=destination, attempt_count=1, next_attempt_at_utc=OBSERVED)
+            campaign = dict(version=2, campaign_id='bse-redirect-fixture', starts_at_utc='2026-08-05T09:55:00Z',
+                            expires_at_utc='2026-08-05T10:05:00Z',
+                            max_requests=2, max_redirects=1, max_response_bytes=10485760, jobs=[selected])
+            self.assertEqual(validate_campaign(conn, campaign, now=OBSERVED), (job_id,))
+            with self.assertRaisesRegex(ValueError, 'retry state or eligibility'):
+                validate_campaign(conn, campaign, now='2026-08-05T09:59:59Z')
+            with self.assertRaisesRegex(ValueError, 'transport|two HTTP hops'):
+                validate_campaign(conn, {**campaign, 'max_requests': 1}, now=OBSERVED)
+            persisted = persist_download_result(
+                conn, artifact_id=row['artifact_id'], artifact_source_ids=[row['artifact_source_id']],
+                result=result, policy=DownloadPolicy(max_redirects=1),
+                started_at_utc=OBSERVED, fetched_at_utc=OBSERVED, snapshot_root=self.snapshots,
+            )
+            self.assertIsNotNone(persisted.content_id)
+            saved = conn.execute('SELECT local_path,content_sha256 FROM response_blobs WHERE blob_id=?',
+                                 (persisted.blob_id,)).fetchone()
+            self.assertEqual(Path(saved['local_path']).read_bytes(), pdf)
+            self.assertEqual(saved['content_sha256'], hashlib.sha256(pdf).hexdigest())
+            self.assertIsNotNone(conn.execute('SELECT 1 FROM document_processing_inbox WHERE content_id=?',
+                                              (persisted.content_id,)).fetchone())
+
+        for location in (
+            destination.replace('https:', 'http:'),
+            destination.replace('www.bseindia.com', 'api.bseindia.com'),
+            destination.replace('www.bseindia.com', 'user@www.bseindia.com'),
+            destination.replace('www.bseindia.com', 'www.bseindia.com:443'),
+            destination.replace('AttachHis', 'Login'),
+            destination.replace('f6d975f7', 'e6d975f7'),
+            destination + '?next=1', destination + '#page=1', source,
+        ):
+            with self.subTest(location=location):
+                session = FakeSession({source: redirect(location)})
+                result = download_url(source, artifact_type='presentation', session=session,
+                                      policy=DownloadPolicy(max_redirects=1))
+                self.assertEqual(result.error_code, 'unsafe_redirect')
+                self.assertEqual(session.calls, [source])
+
+        session = FakeSession({source: redirect()})
+        result = download_url(source, artifact_type='presentation', session=session,
+                              policy=DownloadPolicy(max_redirects=0))
+        self.assertEqual((result.http_status, result.error_code), (302, 'redirect_limit_exceeded'))
+        self.assertEqual(session.calls, [source])
+
+        for last, max_bytes, expected in (
+            (FakeResponse(b'', url=destination, status_code=302, location=source), len(pdf), 'redirect_limit_exceeded'),
+            (FakeResponse(b'<html>Sign in</html>', url=destination), len(pdf), 'html_response'),
+            (FakeResponse(b'%PDF-1.7\ninvalid\n%%EOF', url=destination), len(pdf), 'invalid_bse_pdf'),
+            (FakeResponse(pdf, url=destination), len(pdf)-1, 'stream_size_exceeded'),
+        ):
+            with self.subTest(expected=expected):
+                session = FakeSession({source: redirect(), destination: last})
+                result = download_url(source, artifact_type='presentation', session=session,
+                                      policy=DownloadPolicy(max_redirects=1, max_bytes=max_bytes))
+                self.assertEqual(result.error_code, expected)
+                self.assertEqual(session.calls, [source, destination])
+
     def test_redirect_budget_retains_http_evidence_without_host_outage(self):
         from scrapper.documents.downloader import DownloadPolicy
         from scrapper.documents.download.retry import _transport_host_failure
