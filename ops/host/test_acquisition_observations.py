@@ -268,3 +268,51 @@ def test_search_matches_care_ticker_and_normalized_name_without_duplicates():
         assert result[0]['company_id']==4259 and result[0]['symbol']=='CARERATING'
     assert query(conn,'search',term="' OR 1=1 --")['companies']==[]
     assert len(query(conn,'search',term='')['companies'])==2
+
+
+def test_download_reliability_separates_fresh_historical_latencies_and_backlog():
+    from reporting_quarters import default_quarter
+    conn=sqlite3.connect(':memory:')
+    for migration in ['001_initial.sql','023_document_artifact_discovery.sql','024_artifact_downloads.sql',
+                      '039_credit_rating_acquisition.sql','040_credit_rating_host_health.sql',
+                      '041_credit_rating_host_policy.sql','042_document_download_queue.sql','047_generic_download_host_health.sql']:
+        conn.executescript((ROOT/'scrapper/db/migrations'/migration).read_text())
+    now=datetime.now(timezone.utc)
+    pub=(now-timedelta(minutes=30)).isoformat()
+    obs=(now-timedelta(minutes=20)).isoformat()
+    fetched=(now-timedelta(minutes=10)).isoformat()
+    future=(now+timedelta(hours=2)).isoformat()
+    # Fresh current-quarter presentation: discovered and validated cleanly
+    conn.execute("INSERT INTO document_artifacts(artifact_id,company_id,artifact_key,artifact_type,title_raw,period_end,published_at_utc,first_observed_at_utc) VALUES(1,1,'k1','presentation','Q2 PPT','2026-09-30',?,?)",(pub,obs))
+    conn.execute("INSERT INTO artifact_download_scopes(scope_id,scope_kind,artifact_types_json,created_at_utc,updated_at_utc) VALUES('s1','P0','[\"presentation\"]',?,?)",(obs,obs))
+    conn.execute("INSERT INTO artifact_contents(content_id,artifact_id,blob_id,media_type,content_sha256,byte_size,extraction_status,is_official,content_origin,created_at_utc) VALUES(10,1,1,'application/pdf','h1',100,'ok',1,'publisher_original',?)",(fetched,))
+    conn.execute("INSERT INTO artifact_download_queue(download_job_id,artifact_id,requested_url,target_host,priority,scope_id,status,created_at_utc,updated_at_utc) VALUES(101,1,'https://ir.example/1.pdf','ir.example',10,'s1','SUCCEEDED',?,?)",(obs,fetched))
+    conn.execute("INSERT INTO artifact_download_attempts(download_attempt_id,artifact_id,requested_url,started_at_utc,fetched_at_utc,elapsed_ms,http_status,detected_media_type,byte_size,content_sha256,blob_id,content_id,result_status,limits_json) VALUES(201,1,'https://ir.example/1.pdf',?,?,1200,200,'application/pdf',100,'h1',1,10,'validated','{}')",(fetched,fetched))
+    conn.execute("INSERT INTO artifact_download_queue_attempts VALUES(101,201)")
+    # Historical pre-epoch failed attempt
+    old_obs='2026-08-01T00:00:00+00:00'
+    conn.execute("INSERT INTO document_artifacts(artifact_id,company_id,artifact_key,artifact_type,title_raw,period_end,published_at_utc,first_observed_at_utc) VALUES(2,1,'k2','transcript','Old Call','2026-03-31',NULL,?)",(old_obs,))
+    conn.execute("INSERT INTO artifact_download_queue(download_job_id,artifact_id,requested_url,target_host,priority,scope_id,status,created_at_utc,updated_at_utc) VALUES(102,2,'https://old.example/2.pdf','old.example',100,'s1','RETRYABLE_FAILURE',?,?)",(old_obs,fetched))
+    conn.execute("INSERT INTO artifact_download_attempts(download_attempt_id,artifact_id,requested_url,started_at_utc,fetched_at_utc,elapsed_ms,http_status,result_status,limits_json) VALUES(202,2,'https://old.example/2.pdf',?,?,500,404,'rejected_http_status','{}')",(fetched,fetched))
+    conn.execute("INSERT INTO artifact_download_queue_attempts VALUES(102,202)")
+    # Already-satisfied queue record (PENDING job whose artifact already has artifact_contents)
+    conn.execute("INSERT INTO document_artifacts(artifact_id,company_id,artifact_key,artifact_type,title_raw,period_end,published_at_utc,first_observed_at_utc) VALUES(3,1,'k3','presentation','Dup PPT','2026-03-31',NULL,?)",(old_obs,))
+    conn.execute("INSERT INTO artifact_contents(content_id,artifact_id,blob_id,media_type,content_sha256,byte_size,extraction_status,is_official,content_origin,created_at_utc) VALUES(11,3,2,'application/pdf','h3',200,'ok',1,'publisher_original',?)",(old_obs,))
+    conn.execute("INSERT INTO artifact_download_queue(download_job_id,artifact_id,requested_url,target_host,priority,scope_id,status,created_at_utc,updated_at_utc) VALUES(103,3,'https://dup.example/3.pdf','dup.example',100,'s1','PENDING',?,?)",(old_obs,old_obs))
+    # Actionable fresh backlog on cooled-down host vs due host, plus policy-blocked host
+    conn.execute("INSERT INTO document_artifacts(artifact_id,company_id,artifact_key,artifact_type,title_raw,period_end,published_at_utc,first_observed_at_utc) VALUES(4,1,'k4','transcript','Fresh Call','2026-09-30',?,?)",(pub,obs))
+    conn.execute("INSERT INTO artifact_download_queue(download_job_id,artifact_id,requested_url,target_host,priority,scope_id,status,created_at_utc,updated_at_utc) VALUES(104,4,'https://ir.example/4.pdf','ir.example',10,'s1','PENDING',?,?)",(obs,obs))
+    conn.execute("INSERT INTO artifact_download_host_health VALUES('old.example',?,404,1,'http_404',NULL,?)",(future,fetched))
+
+    res=query(conn,'download_reliability',quarter='2026-09')
+    assert res['current_quarter']=='2026-09'
+    assert {(r['lane'],r['attempts_24h'],r['validated_24h']) for r in res['attempts']}=={('fresh',1,1),('historical',1,0)}
+    assert res['publication_to_discovery_latency']['samples']==2
+    assert res['publication_to_discovery_latency']['median_seconds']==600.0
+    assert res['discovery_to_download_latency_current_quarter']['median_seconds']==600.0
+    satisfied=[r['jobs'] for r in res['queue_breakdown'] if r['already_satisfied']==1]
+    actionable_fresh=[r['jobs'] for r in res['queue_breakdown'] if r['lane']=='fresh' and r['already_satisfied']==0 and r['blocked_policy']==0]
+    actionable_hist_cooldown=[r['jobs'] for r in res['queue_breakdown'] if r['lane']=='historical' and r['already_satisfied']==0 and r['host_cooldown']==1]
+    assert sum(satisfied)==1 and sum(actionable_fresh)==1 and sum(actionable_hist_cooldown)==1
+    assert query(conn,'download_reliability')['current_quarter']==default_quarter(now.date())
+    conn.close()

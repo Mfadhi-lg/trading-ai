@@ -99,3 +99,51 @@ def test_observer_uses_first_real_launchd_attempt_and_skips_manual(tmp_path):
         (out/'runtime.log').write_text(json.dumps({'stage':'source_request_started'})+'\n')
     result=observer.audit_existing_runs(state=tmp_path,receipts=tmp_path/'receipts')
     assert '2026-10-10' in result['first_real_unattended_attempts']['NSE']['path']
+
+
+def test_1115_batch_company_failures_stay_isolated_while_infrastructure_stops():
+    isolated_batch = [
+        {'queue_item_id': 17127, 'status': 'accepted', 'parse_id': 39397, 'company_id': 2709},
+        {'queue_item_id': 18726, 'status': 'failed_terminal', 'stop_host': False,
+         'error': {'type': 'ValueError', 'message': 'Inline peer subject primary identity or canonical differs'}},
+        {'queue_item_id': 19017, 'status': 'failed_terminal', 'stop_host': False,
+         'error': {'type': 'ValueError', 'message': 'Inline peer subject primary identity or canonical differs'}},
+        {'queue_item_id': 20189, 'status': 'failed_terminal', 'stop_host': False,
+         'error': {'type': 'ValueError', 'message': 'Inline peer subject primary identity or canonical differs'}},
+        {'queue_item_id': 20178, 'status': 'failed_terminal', 'stop_host': False,
+         'error': {'type': 'MarketCapBelowFloor', 'message': 'Company is below Screener market-cap scope floor: 580 INR crore',
+                   'market_cap_crore': '38.4', 'floor_crore': '580.0', 'blob_id': 161434}},
+        {'queue_item_id': 20190, 'status': 'failed_terminal', 'stop_host': False,
+         'error': {'type': 'ValueError', 'message': 'Parse artifact does not satisfy automatic acceptance rules (blocking_rules=[quarterly_table_present])'}},
+        {'queue_item_id': 20191, 'status': 'failed_retryable', 'stop_host': False,
+         'error': {'type': 'Timeout', 'message': 'HTTPSConnectionPool read timed out'}},
+    ]
+    classes = [financial.classify_scheduled_outcome(row) for row in isolated_batch]
+    assert classes == [
+        ('accepted', False),
+        ('company_validation_failure', False),
+        ('company_validation_failure', False),
+        ('company_validation_failure', False),
+        ('market_cap_exclusion', False),
+        ('company_validation_failure', False),
+        ('retryable_source_failure', False),
+    ]
+    assert not any(fatal for _, fatal in classes)
+
+
+@pytest.mark.parametrize('row,expected_bucket', [
+    ({'queue_item_id': 1, 'status': 'failed_retryable', 'stop_host': True,
+      'error': {'type': 'RuntimeError', 'message': 'status=429'}}, 'host_access_stop'),
+    ({'queue_item_id': 2, 'status': 'failed_terminal', 'stop_host': False,
+      'error': {'type': 'OwnershipLost', 'message': 'claim lost'}}, 'infrastructure_or_identity_violation'),
+    ({'queue_item_id': 3, 'status': 'failed_terminal', 'stop_host': False,
+      'error': {'type': 'PermitLost', 'message': 'host permit lost'}}, 'infrastructure_or_identity_violation'),
+    ({'queue_item_id': 4, 'status': 'failed_terminal', 'stop_host': False,
+      'error': {'type': 'RuntimeError', 'message': 'Screener source identity mismatch for verified queue alias'}}, 'infrastructure_or_identity_violation'),
+    ({'queue_item_id': 5, 'status': 'failed_terminal', 'stop_host': False,
+      'error': {'type': 'RuntimeError', 'message': 'Screener login/session or access rejection for required quick ratios: status=302'}}, 'infrastructure_or_identity_violation'),
+    ({'queue_item_id': 6, 'status': 'failed_terminal', 'stop_host': False,
+      'error': {'type': 'ValueError', 'message': 'Parse artifact does not satisfy automatic acceptance rules (blocking_rules=[screener_manifest_coverage])'}}, 'infrastructure_or_identity_violation'),
+])
+def test_genuine_identity_ownership_and_host_violations_still_stop(row, expected_bucket):
+    assert financial.classify_scheduled_outcome(row) == (expected_bucket, True)

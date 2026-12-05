@@ -44,7 +44,7 @@
   "download_minutes": "8,20,28,40,48",
   "enforce_external_growth_limit": false,
   "concurrent_processing_enabled": true,
-  "historical_download_fallback": true,
+  "historical_download_fallback": false,
   "download_max_response_bytes": 268435456,
   "large_document_history_authorization": "8 November user: download the 60 large files; current-quarter first, historical downloads when current work is exhausted"
 }

@@ -12,7 +12,8 @@ sys.path[:0] = [str(HERE), str(HERE.parent / 'activation'),
                 str(ROOT / 'ops/activation'), '/activation', str(ROOT)]
 from postgresql_runtime import query_deadline
 from scrapper.db.repository_backend import is_postgresql, statement
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from reporting_quarters import default_quarter, normalize as normalize_quarter, predicate as quarter_predicate
 from sqlite_sidecar_guard import assert_safe_empty_wal, snapshot
 
 
@@ -94,6 +95,105 @@ def query(conn, action, term='', company_id=0, offset=0, quarter='all'):
                 coalesce(CAST(sum(byte_size) AS BIGINT),0) bytes FROM artifact_download_attempts
                 WHERE result_status='validated' AND fetched_at_utc>='2026-10-30T04:52:16+00:00'"""),
             'host_policies':rows('SELECT * FROM credit_rating_host_policy ORDER BY host LIMIT 30')}
+    if action == 'download_reliability':
+        epoch = '2026-10-09T00:00:00+00:00'
+        now_utc = datetime.now(timezone.utc)
+        now_iso = now_utc.isoformat()
+        today_start = now_utc.strftime('%Y-%m-%dT00:00:00+00:00')
+        cutoff_24h = (now_utc - timedelta(hours=24)).isoformat()
+        target_q = default_quarter(now_utc.date()) if quarter in ('', 'all', None) else normalize_quarter(quarter)
+        q_sql, q_args = quarter_predicate('a.period_end', target_q)
+
+        def _parse_ts(value):
+            if not value:
+                return None
+            text = str(value).strip()
+            if text.endswith('Z'):
+                text = text[:-1] + '+00:00'
+            try:
+                dt = datetime.fromisoformat(text)
+            except ValueError:
+                return None
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+        def _delay_summary(pairs):
+            vals, invalid, negative = [], 0, 0
+            for start_raw, end_raw in pairs:
+                s, e = _parse_ts(start_raw), _parse_ts(end_raw)
+                if s is None or e is None:
+                    invalid += 1
+                    continue
+                sec = (e - s).total_seconds()
+                if sec < 0:
+                    negative += 1
+                    continue
+                vals.append(sec)
+            if not vals:
+                return {'status': 'UNKNOWN', 'samples': 0, 'invalid_samples': invalid, 'negative_samples': negative}
+            vals.sort()
+            return {'status': 'OBSERVED', 'samples': len(vals), 'invalid_samples': invalid, 'negative_samples': negative,
+                    'min_seconds': round(vals[0], 3), 'median_seconds': round(vals[len(vals) // 2], 3),
+                    'p95_seconds': round(vals[min(len(vals) - 1, int(len(vals) * 0.95))], 3),
+                    'mean_seconds': round(sum(vals) / len(vals), 3), 'max_seconds': round(vals[-1], 3)}
+
+        attempts = rows("""SELECT
+            CASE WHEN coalesce(q.created_at_utc,a.first_observed_at_utc)>=? THEN 'fresh' ELSE 'historical' END lane,
+            a.artifact_type,
+            CASE WHEN """ + q_sql + """ THEN 'current_quarter' ELSE 'other_period' END period_bucket,
+            count(*) attempts_24h,
+            sum(CAST((t.result_status='validated') AS INTEGER)) validated_24h,
+            sum(CAST((t.fetched_at_utc>=?) AS INTEGER)) attempts_today_utc,
+            sum(CAST((t.fetched_at_utc>=? AND t.result_status='validated') AS INTEGER)) validated_today_utc
+            FROM artifact_download_attempts t
+            JOIN document_artifacts a USING(artifact_id)
+            LEFT JOIN artifact_download_queue_attempts qa USING(download_attempt_id)
+            LEFT JOIN artifact_download_queue q USING(download_job_id)
+            WHERE t.fetched_at_utc>=?
+            GROUP BY 1,2,3 ORDER BY 1,2,3""", (epoch, *q_args, today_start, today_start, cutoff_24h))
+
+        discovered = rows("""SELECT a.artifact_type,
+            count(*) since_epoch,
+            sum(CAST((a.first_observed_at_utc>=?) AS INTEGER)) last_24h,
+            sum(CAST((a.first_observed_at_utc>=?) AS INTEGER)) today_utc,
+            sum(CAST((a.published_at_utc IS NOT NULL AND a.published_at_utc<>'') AS INTEGER)) with_published_at
+            FROM document_artifacts a
+            WHERE a.first_observed_at_utc>=?
+            GROUP BY a.artifact_type ORDER BY a.artifact_type""", (cutoff_24h, today_start, epoch))
+
+        pub_rows = rows("""SELECT a.published_at_utc,a.first_observed_at_utc
+            FROM document_artifacts a
+            WHERE a.first_observed_at_utc>=? AND a.published_at_utc IS NOT NULL AND a.published_at_utc<>''
+            ORDER BY a.first_observed_at_utc DESC LIMIT 5000""", (epoch,))
+
+        dl_rows = rows("""SELECT a.first_observed_at_utc,min(t.fetched_at_utc) first_validated_utc,
+            CASE WHEN """ + q_sql + """ THEN 1 ELSE 0 END is_current_quarter
+            FROM artifact_download_attempts t
+            JOIN document_artifacts a USING(artifact_id)
+            WHERE a.first_observed_at_utc>=? AND t.result_status='validated'
+            GROUP BY a.artifact_id,a.first_observed_at_utc,a.period_end
+            ORDER BY a.first_observed_at_utc DESC LIMIT 5000""", (*q_args, epoch))
+
+        queue_breakdown = rows("""SELECT
+            CASE WHEN q.created_at_utc>=? THEN 'fresh' ELSE 'historical' END lane,
+            a.artifact_type,
+            CASE WHEN """ + q_sql + """ THEN 'current_quarter' ELSE 'other_period' END period_bucket,
+            q.status,
+            CASE WHEN EXISTS(SELECT 1 FROM artifact_contents c WHERE c.artifact_id=q.artifact_id) THEN 1 ELSE 0 END already_satisfied,
+            CASE WHEN EXISTS(SELECT 1 FROM credit_rating_host_policy p WHERE p.automation_status='BLOCKED_TERMS' AND lower(q.target_host)=lower(p.host)) THEN 1 ELSE 0 END blocked_policy,
+            CASE WHEN EXISTS(SELECT 1 FROM artifact_download_host_health h WHERE lower(h.host)=lower(q.target_host) AND h.blocked_until_utc IS NOT NULL AND h.blocked_until_utc>?) THEN 1 ELSE 0 END host_cooldown,
+            CASE WHEN q.status='PENDING' OR q.next_attempt_at_utc IS NULL OR q.next_attempt_at_utc<=? THEN 1 ELSE 0 END due_now,
+            count(*) jobs
+            FROM artifact_download_queue q
+            JOIN document_artifacts a USING(artifact_id)
+            WHERE q.status IN ('PENDING','RETRYABLE_FAILURE','LEASED')
+            GROUP BY 1,2,3,4,5,6,7,8 ORDER BY jobs DESC""", (epoch, *q_args, now_iso, now_iso))
+
+        return {'observed_at_utc': now_iso, 'current_quarter': target_q, 'epoch': epoch,
+                'attempts': attempts, 'newly_discovered': discovered,
+                'publication_to_discovery_latency': _delay_summary([(r['published_at_utc'], r['first_observed_at_utc']) for r in pub_rows]),
+                'discovery_to_download_latency': _delay_summary([(r['first_observed_at_utc'], r['first_validated_utc']) for r in dl_rows]),
+                'discovery_to_download_latency_current_quarter': _delay_summary([(r['first_observed_at_utc'], r['first_validated_utc']) for r in dl_rows if r['is_current_quarter']]),
+                'queue_breakdown': queue_breakdown}
     if action == 'phase3_audit':
         return {'enqueues': rows('SELECT e.*,r.company_id FROM exchange_screener_enqueues e LEFT JOIN exchange_company_registry r USING(registry_company_id) ORDER BY enqueue_id DESC LIMIT 5'),
             'states': rows('SELECT * FROM screener_company_collection_state LIMIT 5'),

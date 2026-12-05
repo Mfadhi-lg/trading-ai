@@ -18,7 +18,11 @@ def test_only_exact_monitor_profile_can_share_writer_volume(monkeypatch):
             [('/host','ops/host'),('/activation','ops/activation'),('/acquisition_financial_renderer.py','scrapper/view/render.py')]]}
     assert profile.monitor_reader(row)
     assert profile.container_conflict(row) is None
-    for key,value in [('Path','sh'),('Args',['-c','malicious']),('Image','other')]:
+    for action in ('quarter_monitor', 'download_reliability'):
+        ok=copy.deepcopy(row);ok['Args']=['/host/acquisition_live_reader.py',action,'{}']
+        assert profile.monitor_reader(ok)
+        assert profile.container_conflict(ok) is None
+    for key,value in [('Path','sh'),('Args',['-c','malicious']),('Args',['/host/acquisition_live_reader.py','unapproved','{}']),('Image','other')]:
         bad=copy.deepcopy(row);bad[key]=value
         assert profile.container_conflict(bad)=='active writable production mount'
     bad=copy.deepcopy(row);bad['HostConfig']['NetworkMode']='bridge'

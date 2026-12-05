@@ -189,7 +189,7 @@ def is_reader_command(parts):
         if tail[0]=='/host/acquisition_db_status.py':return tail[1:] in ([],['--summary'])
         if tail[0] not in ('/host/acquisition_live_reader.py','/host/acquisition_queries.py') or len(tail)!=3:return False
         if tail[1] not in {'census','quarter_monitor','quarter_options','quarter_coverage_export','summary',
-            'search','company','company_report','company_catalog','financials','download_diagnostics'}:return False
+            'search','company','company_report','company_catalog','financials','download_diagnostics','download_reliability'}:return False
         try:return isinstance(json.loads(tail[2]),dict)
         except ValueError:return False
     return False

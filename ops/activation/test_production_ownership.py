@@ -46,6 +46,24 @@ class OwnershipTests(unittest.TestCase):
         for args in ('python ops/activation/bse_retained.py --execute','python -m scrapper.cli exchange-scheduler'):
             self.assertEqual(gate.classify_process(self.process(args))[0],'ambiguous')
 
+    def test_whitelisted_reader_docker_cli_allowed_while_adhoc_volume_script_blocks(self):
+        import shlex
+        from phase4_documents import IMAGE
+        from acquisition_release import workspace_root
+        root=workspace_root(Path(__file__).resolve().parents[2])
+        adhoc={'pid':20373,'executable':'docker','args':'docker run --rm --mount source=trading-ai_scraper-data,target=/data,readonly alpine python -c pass'}
+        self.assertEqual(gate.classify_process(adhoc)[0],'ambiguous')
+        cmd=['docker','run','--label','com.trading-ai.role=monitor-reader','--rm','--pull=never','--network=none','--read-only',
+             '--cap-drop=ALL','--security-opt=no-new-privileges','--cpus=.5','--memory=1536m',
+             '--tmpfs','/tmp:rw,noexec,nosuid,size=32m',
+             '--mount',f'type=volume,source={gate.VOLUME},target=/data',
+             '--mount',f"type=bind,source={root/'ops/activation'},target=/activation,readonly",
+             '--mount',f"type=bind,source={root/'ops/host'},target=/host,readonly",
+             '--mount',f"type=bind,source={root/'scrapper/view/render.py'},target=/acquisition_financial_renderer.py,readonly",
+             '--env','PYTHONDONTWRITEBYTECODE=1','--entrypoint','python',IMAGE,'/host/acquisition_live_reader.py','download_reliability','{}']
+        allowed={'pid':20374,'executable':'docker','args':shlex.join(cmd)}
+        self.assertEqual(gate.classify_process(allowed)[0],'unrelated')
+
     def test_explicit_isolated_development_worker_is_allowed(self):
         p=self.process('python -m scrapper.cli screener-company-worker')
         env={'TRADING_AI_ENV':'development','SCRAPER_DB_PATH':'/tmp/dev/scraper.db'}
